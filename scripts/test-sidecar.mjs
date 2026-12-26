@@ -381,6 +381,144 @@ try {
   ok(noSidecar.view === 'text' && noSidecar.text.includes('sidecar'), '宿主没有 sidecar 时给出明确错误');
   const errorResult = await plugin.run(makeCtx({ repos: notRepo, scanChildren: false }, sidecarBridge, storage));
   ok(errorResult.view === 'html' && errorResult.html.includes('不是 Git 仓库'), '无效仓库路径在卡片内显示错误');
+  ok(empty.html.includes('本地仓库目录') && empty.html.includes('云端仓库'), '空状态引导同时提到本地与云端仓库设置');
+
+  // ---- v0.4.0：本地显示名 / 云端 GitHub 仓库 / 缓存 / 合并 ----
+  const localRenamed = await plugin.run(makeCtx({
+    localRepos: [{ path: alpha, name: '本地主仓' }, { path: beta, name: '空仓库' }],
+    limit: 2,
+    scanChildren: false,
+  }, sidecarBridge, storage));
+  ok(localRenamed.html.includes('本地主仓') && localRenamed.html.includes('空仓库'), 'localRepos 结构化列表支持自定义显示名');
+  ok(localRenamed.html.includes('共 2 个仓库'), 'localRepos 两个本地仓库正常渲染');
+
+  const cloudPrefs = {};
+  const cloudStorage = {
+    get: async (key, fallback) => (key in cloudPrefs ? cloudPrefs[key] : fallback),
+    set: async (key, value) => { cloudPrefs[key] = value; },
+  };
+  const cloudCalls = [];
+  const cloudRepoData = {
+    name: 'ohmydesk_git',
+    default_branch: 'main',
+    description: 'Ohmydesk 桌面 Git 管理卡片',
+    private: false,
+    stargazers_count: 12,
+    html_url: 'https://github.com/ohmydesk/ohmydesk_git',
+    pushed_at: '2026-12-25T10:00:00Z',
+  };
+  const mockFetchJson = async (url, init = {}) => {
+    cloudCalls.push({ url, headers: init.headers || {}, timeout: init.timeout });
+    const pathname = url.replace('https://api.github.com', '');
+    if (pathname === '/repos/ohmydesk/ohmydesk_git') return JSON.parse(JSON.stringify(cloudRepoData));
+    if (pathname.startsWith('/repos/ohmydesk/ohmydesk_git/branches')) {
+      return [
+        { name: 'main', commit: { sha: 'b13e9f4abcdef1234567890' } },
+        { name: 'dev', commit: { sha: '1234567abcdef1234567890' } },
+      ];
+    }
+    if (pathname.startsWith('/repos/ohmydesk/ohmydesk_git/commits')) {
+      return [{
+        sha: 'b13e9f4abcdef1234567890',
+        commit: { message: 'feat: cloud support\n\n详细说明', author: { name: 'Ohmydesk Bot', date: '2026-12-25T10:00:00Z' } },
+        author: { login: 'ohmydesk' },
+      }];
+    }
+    if (pathname.startsWith('/repos/ohmydesk/ohmydesk_git/releases')) {
+      return [
+        { tag_name: 'v9.9.9-draft', draft: true, prerelease: false, body: 'draft release' },
+        {
+          tag_name: 'v0.4.0', name: 'v0.4.0', draft: false, prerelease: false,
+          published_at: '2026-12-25T11:00:00Z', body: '## 新功能\n- 本地与云端仓库设置',
+          target_commitish: 'main', author: { login: 'ohmydesk' },
+        },
+        {
+          tag_name: 'v0.4.0-beta.1', draft: false, prerelease: true,
+          published_at: '2026-12-24T11:00:00Z', body: 'beta 测试版',
+          target_commitish: 'b13e9f4abcdef1234567890', author: { login: 'ohmydesk' },
+        },
+      ];
+    }
+    if (pathname.startsWith('/repos/ghost/missing')) throw new Error('HTTP 404');
+    throw new Error(`unexpected mock url: ${url}`);
+  };
+  const makeCloudCtx = (options, extra = {}) => ({
+    options,
+    env: { worker: true, timezone: 'Asia/Shanghai', language: 'zh-CN' },
+    storage: cloudStorage,
+    fetchJson: mockFetchJson,
+    ...extra,
+  });
+
+  const cloudOnly = await plugin.run(makeCloudCtx({
+    cloudRepos: [{ repo: 'ohmydesk/ohmydesk_git', name: 'Git 插件' }],
+    limit: 3,
+  }));
+  ok(cloudOnly.view === 'html' && cloudOnly.pluginRuntime === 'GitHub API', '仅配置云端仓库时无需 sidecar 也能渲染');
+  ok(cloudOnly.html.includes('Git 插件') && cloudOnly.html.includes('GitHub 云端'), '云端仓库显示自定义名称与 GitHub 徽标');
+  ok(cloudOnly.html.includes('默认分支') && cloudOnly.html.includes('main'), '云端仓库显示默认分支');
+  ok(cloudOnly.html.includes('feat: cloud support') && cloudOnly.html.includes('Ohmydesk Bot'), '云端仓库显示最近提交与作者');
+  ok(cloudOnly.html.includes('dev') && cloudOnly.html.includes('最新提交'), '树形视图列出云端仓库的其他分支');
+  ok(cloudCalls.length === 4, `云端仓库只请求必要的 4 个 GitHub API（实际 ${cloudCalls.length}）`);
+  ok(cloudCalls.every((call) => call.timeout === 6000 && call.headers.Accept === 'application/vnd.github+json'), 'GitHub API 请求带标准 Accept 头与超时');
+  ok(cloudCalls.every((call) => !call.headers.Authorization), '未填写 Token 时不发送 Authorization 头');
+
+  const cloudCached = await plugin.run(makeCloudCtx({
+    cloudRepos: [{ repo: 'ohmydesk/ohmydesk_git', name: 'Git 插件' }],
+    limit: 3,
+  }));
+  ok(cloudCalls.length === 4 && cloudCached.html.includes('Git 插件'), '5 分钟内重复渲染命中 storage 缓存，不重复请求 GitHub');
+  ok(Object.keys(cloudPrefs).some((key) => key.startsWith('cloudRepo:ohmydesk/ohmydesk_git:3:public')), '云端缓存写入插件自己的 storage');
+
+  const cloudList = await plugin.run(makeCloudCtx({
+    cloudRepos: [{ repo: 'ohmydesk/ohmydesk_git', name: 'Git 插件' }],
+    limit: 3,
+    __action: 'view-list',
+  }));
+  ok(cloudList.html.includes('data-plugin-view="list"') && cloudList.html.includes('GitHub 云端') && cloudList.html.includes('默认'), '云端仓库列表视图显示 GitHub 徽标与默认分支');
+  ok(cloudCalls.length === 4, '切换视图命中缓存，不触发新的 GitHub 请求');
+
+  const cloudRelease = await plugin.run(makeCloudCtx({
+    cloudRepos: [{ repo: 'ohmydesk/ohmydesk_git', name: 'Git 插件' }],
+    limit: 3,
+    __action: 'view-release',
+  }));
+  ok(cloudRelease.html.includes('data-plugin-view="release"') && cloudRelease.html.includes('GitHub · 2 个 Release'), '云端 Release 视图显示 GitHub Release 数量');
+  ok(cloudRelease.html.includes('v0.4.0') && cloudRelease.html.includes('新功能') && !cloudRelease.html.includes('v9.9.9-draft'), '云端 Release 过滤 draft 并显示发布说明');
+  ok(cloudRelease.html.includes('预发布') && cloudRelease.html.includes('beta 测试版'), '云端 Release 正确标记 GitHub prerelease');
+  ok(!cloudRelease.html.includes('???????'), 'GitHub Release 的 target_commitish 不是 SHA 时不显示问号占位');
+
+  const cloudRefresh = await plugin.run(makeCloudCtx({
+    cloudRepos: [{ repo: 'ohmydesk/ohmydesk_git', name: 'Git 插件' }],
+    limit: 3,
+    __action: 'refresh',
+  }));
+  ok(cloudCalls.length === 8 && cloudRefresh.html.includes('v0.4.0'), '点击刷新绕过缓存重新请求 GitHub（4 次）');
+
+  const cloudToken = await plugin.run(makeCloudCtx({
+    cloudRepos: [{ repo: 'https://github.com/ohmydesk/ohmydesk_git' }],
+    githubToken: 'gh_test_token',
+    limit: 3,
+  }, { storage: {} }));
+  ok(cloudCalls.length === 12 && cloudCalls.slice(8).every((call) => call.headers.Authorization === 'Bearer gh_test_token'), '填写 GitHub Token 时携带 Authorization 且使用独立缓存');
+  ok(cloudToken.html.includes('ohmydesk_git') && cloudToken.html.includes('GitHub 云端'), 'GitHub 链接格式的云端仓库可正常解析');
+
+  const mixed = await plugin.run(makeCloudCtx({
+    localRepos: [{ path: alpha, name: '本地主仓' }],
+    cloudRepos: [{ repo: 'ohmydesk/ohmydesk_git', name: 'Git 插件' }, { repo: 'ghost/missing', name: '私有仓库' }],
+    limit: 2,
+  }, { sidecar: sidecarBridge, storage: {} }));
+  ok(mixed.html.includes('本地主仓') && mixed.html.includes('Git 插件'), '本地与云端仓库可以同时配置并合并展示');
+  ok(mixed.html.includes('不存在或无权限访问'), '云端仓库 404 显示友好的错误文案');
+  ok(mixed.html.includes('共 3 个仓库') && mixed.pluginRuntime === 'Python + GitHub API', '本地 + 云端混合渲染统计总仓库数');
+
+  const badCloud = await plugin.run({
+    options: { cloudRepos: [{ repo: 'not a repo!' }], limit: 2 },
+    env: { worker: true },
+    storage: {},
+    fetchJson: mockFetchJson,
+  });
+  ok(badCloud.html.includes('云端仓库格式应为 owner/repo 或 GitHub 链接'), '无效云端仓库格式在卡片内显示明确错误');
 
   console.log(`✓ sidecar + plugin 端到端测试通过（${checks.length} 项）`);
   for (const item of checks) console.log(`  ✓ ${item}`);

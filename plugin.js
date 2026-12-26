@@ -1,14 +1,14 @@
 /*
- * Git 管理（v0.3.0）：桌面卡片内查看本机 Git 仓库的分支、状态与最近提交。
+ * Git 管理（v0.4.0）：桌面卡片内查看本地与 GitHub 云端 Git 仓库的分支、状态、最近提交与发布版本。
  *
  * 支持三种可切换视图：
  *   - 树形（默认）：仓库 → 分支 → 提交的层级树，当前分支展开提交时间线；
  *   - 列表：紧凑的仓库状态 + 最近提交列表；
- *   - Release：按本地 Git 标签展示发布版本（最新版本、预发布标记、日期与标签说明）。
+ *   - Release：展示发布版本（本地读取 Git 标签，云端读取 GitHub Releases）。
  * 视图模式保存在插件 storage，点击卡片内「树形 / 列表 / Release」即可切换。
  *
- * 插件运行在 Web Worker 中，只通过 ctx.sidecar.call 请求只读 Git 信息；
- * sidecar 的调用见 sidecar/main.py。
+ * 本地仓库通过 ctx.sidecar.call 读取只读 git 信息；云端仓库通过宿主 http API
+ * 请求 api.github.com（manifest.cors 仅放行该域名），结果缓存 5 分钟。
  */
 
 /* @ohmydesk-manifest */
@@ -16,29 +16,52 @@ export const manifest = {
   schema: 1,
   id: 'git-manager',
   name: 'Git 管理',
-  version: '0.3.0',
+  version: '0.4.0',
   author: 'Ohmydesk',
-  description: '在桌面以可切换的树形/列表/Release 视图查看本机 Git 仓库的分支、工作区改动、最近提交与发布版本。',
+  description: '在桌面以可切换的树形/列表/Release 视图查看本地与 GitHub 云端 Git 仓库的分支、改动、提交与发布版本。',
   tags: ['开发与工具', 'Git'],
   entry: './plugin.js',
-  cors: [],
-  apis: ['storage'],
+  cors: ['https://api.github.com'],
+  apis: ['storage', 'http'],
   nativeHost: [],
   sidecar: { entry: 'sidecar/main.py', timeoutMs: 15000 },
   settings: [
     {
-      key: 'repos',
-      label: 'Git 仓库路径',
-      type: 'textarea',
+      key: 'localRepos',
+      label: '本地仓库目录',
+      type: 'list',
+      default: [],
+      columns: [
+        { key: 'path', label: '本地路径', placeholder: 'C:\\Ohmydesk\\main' },
+        { key: 'name', label: '显示名（可选）', placeholder: 'Ohmydesk' },
+      ],
+      hint: '每行一个本机 Git 仓库或工作区目录；目录本身不是仓库时会自动扫描下一级子目录（最多 8 个）',
+    },
+    {
+      key: 'cloudRepos',
+      label: '云端仓库（GitHub）',
+      type: 'list',
+      default: [],
+      columns: [
+        { key: 'repo', label: '云端仓库', placeholder: 'owner/repo 或 GitHub 链接' },
+        { key: 'name', label: '显示名（可选）', placeholder: 'Ohmydesk Git 插件' },
+      ],
+      hint: '每行一个 GitHub 仓库；公开仓库可直接读取，私有仓库或 API 限流时可在下方填写 Token',
+    },
+    {
+      key: 'githubToken',
+      label: 'GitHub Token（可选）',
+      type: 'text',
+      secret: true,
       default: '',
-      hint: '每行一个本机路径，例如 C:\\Ohmydesk\\main；以 # 开头的行会忽略',
+      hint: '只保存在本机插件设置，用于访问私有云端仓库或提高 GitHub API 限额；不填写时只请求公开数据',
     },
     {
       key: 'scanChildren',
-      label: '扫描下一级仓库',
+      label: '扫描下一级本地仓库',
       type: 'switch',
       default: true,
-      hint: '路径本身不是 Git 仓库时，自动扫描它的下一级子文件夹（最多 8 个仓库）',
+      hint: '本地路径本身不是 Git 仓库时，自动扫描它的下一级子文件夹（最多 8 个仓库）',
     },
     {
       key: 'limit',
@@ -55,16 +78,19 @@ export const manifest = {
       default: 60,
       min: 5,
       max: 3600,
-      hint: '每次刷新都在本机读取 git status 与 git log',
+      hint: '本地仓库每次刷新都读取 git；云端仓库会缓存 5 分钟，点击刷新可强制重读',
     },
   ],
   risk: 'high',
 };
 
 const MAX_PATHS = 20;
+const MAX_CLOUD_REPOS = 10;
 const MAX_SHOWN_REPOS = 8;
 const MAX_TREE_BRANCHES = 3;
 const MAX_RELEASE_ITEMS = 3;
+const CLOUD_CACHE_TTL = 5 * 60 * 1000;
+const GITHUB_API = 'https://api.github.com';
 const HASH_STYLE = 'flex:none;padding:1px 4px;border-radius:4px;background-color:var(--color-surface);color:var(--color-foreground-subtlest);font-size:9px;line-height:1.4';
 
 function esc(value) {
@@ -134,20 +160,78 @@ function countOf(value) {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
-function parsePaths(raw) {
-  const lines = Array.isArray(raw) ? raw : String(raw == null ? '' : raw).split(/\r?\n/);
+function normalizeLocalPath(raw) {
+  let text = cleanText(raw);
+  if (!text || text.startsWith('#')) return '';
+  if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+function parseLocalEntries(rawList, legacyRaw) {
+  const entries = [];
+  const seen = new Set();
+  const pushEntry = (rawPath, rawName) => {
+    const path = normalizeLocalPath(rawPath);
+    if (!path || seen.has(path)) return;
+    seen.add(path);
+    entries.push({ path, name: cleanText(rawName) });
+  };
+  if (Array.isArray(rawList)) {
+    for (const row of rawList) {
+      if (typeof row === 'string') pushEntry(row, '');
+      else if (row && typeof row === 'object') pushEntry(row.path || row.dir || row.directory || '', row.name || row.label || '');
+      if (entries.length >= MAX_PATHS) break;
+    }
+  }
+  // 兼容 v0.3 及更早版本的 repos 多行文本设置。
+  if (!entries.length && legacyRaw != null) {
+    const lines = Array.isArray(legacyRaw) ? legacyRaw : String(legacyRaw).split(/\r?\n/);
+    for (const item of lines) {
+      pushEntry(item, '');
+      if (entries.length >= MAX_PATHS) break;
+    }
+  }
+  return entries;
+}
+
+function parseGitHubRepo(raw) {
+  const text = cleanText(raw);
+  if (!text) return null;
+  let owner = '';
+  let repo = '';
+  const urlMatch = text.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:[/#?].*)?$/i);
+  if (urlMatch) {
+    owner = urlMatch[1];
+    repo = urlMatch[2].replace(/\.git$/i, '');
+  } else {
+    const short = text.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/);
+    if (!short) return null;
+    owner = short[1];
+    repo = short[2].replace(/\.git$/i, '');
+  }
+  if (!owner || !repo || owner === '.' || owner === '..' || repo === '.' || repo === '..') return null;
+  return { owner, repo, full: `${owner}/${repo}` };
+}
+
+function parseCloudEntries(rawList) {
+  const rows = Array.isArray(rawList) ? rawList : [];
   const out = [];
   const seen = new Set();
-  for (const item of lines) {
-    let text = String(item == null ? '' : item).trim();
-    if (!text || text.startsWith('#')) continue;
-    if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
-      text = text.slice(1, -1).trim();
-    }
-    if (!text || seen.has(text)) continue;
-    seen.add(text);
-    out.push(text);
-    if (out.length >= MAX_PATHS) break;
+  for (const row of rows) {
+    const rawRepo = typeof row === 'string' ? row : (row && (row.repo || row.url || row.repository || row.path) || '');
+    const repo = cleanText(rawRepo);
+    if (!repo || repo.startsWith('#')) continue;
+    const key = repo.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      repo,
+      name: cleanText(row && typeof row === 'object' ? row.name : ''),
+      parsed: parseGitHubRepo(repo),
+    });
+    if (out.length >= MAX_CLOUD_REPOS) break;
   }
   return out;
 }
@@ -194,6 +278,14 @@ function statusPill(info) {
   const fg = info.conflicted ? 'var(--color-destructive-surface-foreground)' : 'var(--color-warning-surface-foreground)';
   const dot = info.conflicted ? 'var(--color-destructive)' : 'var(--color-warning)';
   return `<span style="display:inline-flex;align-items:center;gap:5px;flex:none;padding:2px 8px;border-radius:999px;background-color:${bg};color:${fg};font-size:9.5px;font-weight:600;line-height:1.4;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background-color:${dot};flex:none"></span>${info.total} 处改动</span>`;
+}
+
+function repoHeaderBadge(repo, info) {
+  if (repo && repo.cloud) {
+    const label = repo.private ? 'GitHub · 私有' : 'GitHub 云端';
+    return `<span style="display:inline-flex;align-items:center;gap:5px;flex:none;padding:2px 8px;border-radius:999px;background-color:color-mix(in srgb, var(--color-link) 14%, transparent);color:var(--color-link);font-size:9.5px;font-weight:600;line-height:1.4;white-space:nowrap" title="来自 GitHub API 的云端仓库"><span style="width:5px;height:5px;border-radius:50%;background-color:var(--color-link);flex:none"></span>${label}</span>`;
+  }
+  return statusPill(info);
 }
 
 function chip(label, count, tone) {
@@ -282,7 +374,7 @@ function emptyHtml(mode) {
         <span style="width:5px;height:5px;border-radius:50%;border:1.5px solid var(--color-foreground-subtlest);display:block"></span>
       </div>
       <div style="font-size:12px;font-weight:600;color:var(--color-foreground)">还没有配置 Git 仓库</div>
-      <div style="font-size:11px;line-height:1.55;color:var(--color-foreground-subtle)">打开卡片设置，填写本机仓库路径<br>例如 C:\\Ohmydesk\\main，每行一个</div>
+      <div style="font-size:11px;line-height:1.55;color:var(--color-foreground-subtle)">打开卡片设置，添加「本地仓库目录」或「云端仓库」<br>例如 C:\\Ohmydesk\\main 或 ohmydesk/ohmydesk_git</div>
     </div>
   </div>`;
 }
@@ -338,7 +430,8 @@ function treeOtherBranch(branch, now) {
   const name = cleanText(branch.name);
   if (!name) return '';
   const time = relativeTime(branch.date, now);
-  const subject = fitText(cleanText(branch.subject) || '暂无提交', 36);
+  const subjectRaw = cleanText(branch.subject);
+  const subject = subjectRaw ? fitText(subjectRaw, 36) : '最新提交';
   const hash = branch.headShort ? `<code style="${HASH_STYLE}">${esc(shortText(branch.headShort, 9))}</code>` : '';
   return `<div style="display:flex;flex-direction:column;gap:2px;min-width:0">
     <div style="display:flex;align-items:center;gap:6px;min-width:0">
@@ -384,7 +477,9 @@ function treeRepo(repo, index, now) {
     : fitText(currentName || 'HEAD', 24);
   const currentTitle = repo.detached
     ? `游离 HEAD @ ${repo.headShort || ''}`
-    : `当前分支 ${currentName || 'HEAD'}${repo.upstream ? ` → ${repo.upstream}` : ''}`;
+    : `${repo.cloud ? '默认分支' : '当前分支'} ${currentName || 'HEAD'}${repo.upstream ? ` → ${repo.upstream}` : ''}`;
+  const currentBadge = repo.cloud ? '默认分支' : '当前分支';
+  const repoHeaderTitle = cleanText(repo.description) || repoTitle;
   const warning = cleanText(repo.warning)
     ? `<div style="font-size:9.5px;line-height:1.4;color:var(--color-warning-surface-foreground);overflow-wrap:break-word;padding-left:13px">${esc(repo.warning)}</div>`
     : '';
@@ -392,15 +487,15 @@ function treeRepo(repo, index, now) {
   return `<section style="display:flex;flex-direction:column;gap:0;min-width:0;${separated}">
     <div style="display:flex;align-items:center;gap:7px;min-width:0">
       <span style="font-size:9px;color:var(--color-foreground-subtlest);flex:none;line-height:1">▾</span>
-      <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--color-foreground)" title="${esc(repoTitle)}">${esc(fitText(repo.name || repoTitle || '仓库', 24))}</span>
-      ${statusPill(info)}
+      <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--color-foreground)" title="${esc(repoHeaderTitle)}">${esc(fitText(repo.name || repoTitle || '仓库', 24))}</span>
+      ${repoHeaderBadge(repo, info)}
     </div>
     <div style="display:flex;flex-direction:column;gap:6px;margin-left:4px;margin-top:6px;padding-left:11px;border-left:1px solid var(--color-border);min-width:0">
       <div style="display:flex;flex-direction:column;gap:4px;min-width:0">
         <div style="display:flex;align-items:center;gap:6px;min-width:0">
           <span style="width:7px;height:7px;border-radius:50%;background-color:var(--color-foreground);flex:none"></span>
           <span style="font-size:11.5px;font-weight:650;color:var(--color-foreground);overflow:hidden;white-space:nowrap" title="${esc(currentTitle)}">${esc(currentLabel)}</span>
-          <span style="flex:none;padding:1px 5px;border-radius:5px;background-color:var(--color-foreground);color:var(--color-background);font-size:8.5px;font-weight:650;line-height:1.45;white-space:nowrap">当前分支</span>
+          <span style="flex:none;padding:1px 5px;border-radius:5px;background-color:var(--color-foreground);color:var(--color-background);font-size:8.5px;font-weight:650;line-height:1.45;white-space:nowrap">${currentBadge}</span>
           <span style="flex:1;min-width:0"></span>
           <span style="display:inline-flex;align-items:center;gap:5px;flex:none">${aheadBehindHtml(repo)}</span>
         </div>
@@ -450,7 +545,9 @@ function listRepo(repo, index, now) {
     : fitText(repo.branch || 'HEAD', 22);
   const branchTitle = repo.detached
     ? `游离 HEAD @ ${repo.headShort || ''}`
-    : `当前分支 ${repo.branch || 'HEAD'}${repo.upstream ? ` → ${repo.upstream}` : ''}`;
+    : `${repo.cloud ? '默认分支' : '当前分支'} ${repo.branch || 'HEAD'}${repo.upstream ? ` → ${repo.upstream}` : ''}`;
+  const branchKind = repo.cloud ? '默认' : '分支';
+  const repoHeaderTitle = cleanText(repo.description) || repoTitle;
   const commits = Array.isArray(repo.commits) ? repo.commits : [];
   const commitsHtml = commits.length
     ? commits.map((commit, i) => listCommitRow(commit, i, now)).join('')
@@ -461,12 +558,12 @@ function listRepo(repo, index, now) {
 
   return `<section style="display:flex;flex-direction:column;gap:5px;min-width:0;${separated}">
     <div style="display:flex;align-items:center;gap:6px;min-width:0">
-      <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12px;font-weight:650;color:var(--color-foreground)" title="${esc(repoTitle)}">${esc(fitText(repo.name || repoTitle || '仓库', 24))}</span>
-      ${statusPill(info)}
+      <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12px;font-weight:650;color:var(--color-foreground)" title="${esc(repoHeaderTitle)}">${esc(fitText(repo.name || repoTitle || '仓库', 24))}</span>
+      ${repoHeaderBadge(repo, info)}
     </div>
     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0">
       <span style="display:inline-flex;align-items:center;gap:5px;flex:none;max-width:100%;padding:2px 7px;border-radius:6px;background-color:var(--color-surface);border:1px solid var(--color-border);font-size:10px;line-height:1.4;color:var(--color-foreground);white-space:nowrap;overflow:hidden" title="${esc(branchTitle)}">
-        <span style="font-size:8.5px;color:var(--color-foreground-subtlest);flex:none">分支</span>
+        <span style="font-size:8.5px;color:var(--color-foreground-subtlest);flex:none">${branchKind}</span>
         <span style="overflow:hidden;white-space:nowrap;font-weight:600">${esc(branchText)}</span>
       </span>
       ${ab}
@@ -484,9 +581,9 @@ function isPrereleaseTag(name) {
 function releaseCard(release, index, now) {
   const name = cleanText(release && release.name) || '未命名标签';
   const subject = fitText(cleanText(release && release.subject) || '暂无发布说明', 64);
-  const pre = isPrereleaseTag(name);
+  const pre = Boolean(release && release.prerelease) || isPrereleaseTag(name);
   const date = relativeTime(release && release.date, now);
-  const target = shortText((release && (release.targetShort || release.tagShort)) || '???????', 9);
+  const target = shortText(cleanText(release && (release.targetShort || release.tagShort)), 9);
   const tagger = fitText(cleanText(release && release.tagger) || 'Release', 18);
   const accent = index === 0 ? 'var(--color-success)' : 'var(--color-border-hover)';
   return `<div style="display:flex;gap:8px;min-width:0;padding:9px 10px 9px 9px;border-radius:10px;background-color:var(--color-surface);border:1px solid var(--color-border)">
@@ -501,7 +598,7 @@ function releaseCard(release, index, now) {
       </div>
       <div style="font-size:10.5px;line-height:1.5;color:var(--color-foreground-subtle);overflow-wrap:break-word">${esc(subject)}</div>
       <div style="display:flex;align-items:center;gap:6px;min-width:0">
-        <code style="${HASH_STYLE}">${esc(target)}</code>
+        ${target ? `<code style="${HASH_STYLE}">${esc(target)}</code>` : ''}
         <span style="font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap;overflow:hidden">${esc(tagger)}</span>
       </div>
     </div>
@@ -528,14 +625,19 @@ function releaseRepo(repo, index, now) {
   const remaining = Math.max(0, total - shown.length);
   const countLabel = total > 0 ? `${total} 个 Release` : '暂无 Release';
   const repoTitle = cleanText(repo.root || repo.name || repo.input || '');
+  const repoHeaderTitle = cleanText(repo.description) || repoTitle;
+  const emptyText = repo.cloud
+    ? '还没有 GitHub Release · 在 GitHub 创建 Release 后会显示在这里'
+    : '还没有 Release 标签 · 在本地打 tag 后会显示在这里';
   const body = shown.length
     ? `<div style="display:flex;flex-direction:column;gap:7px;margin-left:4px;margin-top:7px;padding-left:11px;border-left:1px solid var(--color-border);min-width:0">${shown.map((release, i) => releaseCard(release, i, now)).join('')}${remaining ? `<div style="font-size:9.5px;color:var(--color-foreground-subtlest);padding-left:2px">另有 ${remaining} 个版本</div>` : ''}</div>`
-    : `<div style="font-size:10.5px;line-height:1.5;color:var(--color-foreground-subtlest);margin-left:4px;margin-top:7px;padding-left:11px;border-left:1px solid var(--color-border)">还没有 Release 标签 · 在本地打 tag 后会显示在这里</div>`;
+    : `<div style="font-size:10.5px;line-height:1.5;color:var(--color-foreground-subtlest);margin-left:4px;margin-top:7px;padding-left:11px;border-left:1px solid var(--color-border)">${esc(emptyText)}</div>`;
+  const countText = `${repo.cloud ? 'GitHub · ' : ''}${countLabel}`;
   return `<section style="display:flex;flex-direction:column;gap:0;min-width:0;${separated}">
     <div style="display:flex;align-items:center;gap:7px;min-width:0">
       <span style="font-size:9px;color:var(--color-foreground-subtlest);flex:none;line-height:1">▾</span>
-      <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--color-foreground)" title="${esc(repoTitle)}">${esc(fitText(repo.name || repoTitle || '仓库', 24))}</span>
-      <span style="flex:none;font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap">${esc(countLabel)}</span>
+      <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--color-foreground)" title="${esc(repoHeaderTitle)}">${esc(fitText(repo.name || repoTitle || '仓库', 24))}</span>
+      <span style="flex:none;font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap">${esc(countText)}</span>
     </div>
     ${body}
   </section>`;
@@ -578,6 +680,204 @@ async function resolveMode(ctx, action) {
   return mode;
 }
 
+function firstLineText(value) {
+  const lines = String(value == null ? '' : value).split(/\r?\n/);
+  for (const line of lines) {
+    const cleaned = cleanText(String(line).replace(/^#{1,6}\s+/, '').replace(/^[-*+]\s+/, ''));
+    if (cleaned) return cleaned;
+  }
+  return '';
+}
+
+function githubErrorMessage(err, full) {
+  const raw = err && err.message ? err.message : String(err || '');
+  if (raw.includes('HTTP 404')) return `云端仓库 ${full} 不存在或无权限访问`;
+  if (raw.includes('HTTP 401')) return 'GitHub Token 无效或已过期';
+  if (raw.includes('HTTP 403')) return 'GitHub API 限流或拒绝访问，可在设置中填写 Token';
+  if (/超时|timeout|abort/i.test(raw)) return 'GitHub API 请求超时，请检查网络或代理';
+  if (raw.includes('网络或 CORS 拒绝')) return '无法访问 GitHub API，请检查网络或本机代理';
+  if (raw.includes('CORS 拒绝')) return 'manifest.cors 未放行 api.github.com';
+  return raw ? `GitHub API 请求失败：${raw}` : 'GitHub API 请求失败';
+}
+
+async function githubGet(ctx, token, endpoint) {
+  if (!ctx || typeof ctx.fetchJson !== 'function') {
+    throw new Error('当前宿主没有启用 HTTP API，无法读取云端仓库');
+  }
+  const headers = { Accept: 'application/vnd.github+json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return ctx.fetchJson(`${GITHUB_API}${endpoint}`, { headers, timeout: 6000 });
+}
+
+async function safeCloudGet(ctx, token, endpoint) {
+  try {
+    return { data: await githubGet(ctx, token, endpoint), error: '' };
+  } catch (err) {
+    return { data: null, error: err && err.message ? err.message : String(err || '未知错误') };
+  }
+}
+
+async function fetchCloudRepo(ctx, token, entry, limit, force, now) {
+  const fail = (message) => ({
+    input: entry.repo,
+    name: entry.name || entry.repo || '云端仓库',
+    cloud: true,
+    error: message,
+  });
+  const parsed = entry.parsed || parseGitHubRepo(entry.repo);
+  if (!parsed) return fail('云端仓库格式应为 owner/repo 或 GitHub 链接');
+  const full = parsed.full;
+  const cacheKey = `cloudRepo:${full.toLowerCase()}:${limit}:${token ? 'auth' : 'public'}`;
+  if (!force && ctx.storage && typeof ctx.storage.get === 'function') {
+    try {
+      const cached = await ctx.storage.get(cacheKey, null);
+      if (cached && cached.data && Number.isFinite(cached.cachedAt)
+        && now - cached.cachedAt >= 0 && now - cached.cachedAt < CLOUD_CACHE_TTL) {
+        const data = { ...cached.data };
+        if (entry.name) data.name = entry.name;
+        return data;
+      }
+    } catch (_) { /* 缓存不可用时直接请求 */ }
+  }
+
+  const encoded = `${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`;
+  let info;
+  try {
+    info = await githubGet(ctx, token, `/repos/${encoded}`);
+  } catch (err) {
+    return fail(githubErrorMessage(err, full));
+  }
+  const defaultBranch = cleanText(info && info.default_branch) || 'main';
+  const warnings = [];
+  const [branchesRes, commitsRes, releasesRes] = await Promise.all([
+    safeCloudGet(ctx, token, `/repos/${encoded}/branches?per_page=10`),
+    safeCloudGet(ctx, token, `/repos/${encoded}/commits?sha=${encodeURIComponent(defaultBranch)}&per_page=${limit}`),
+    safeCloudGet(ctx, token, `/repos/${encoded}/releases?per_page=10`),
+  ]);
+
+  let branchesRaw = [];
+  if (branchesRes.error) warnings.push('分支列表读取失败');
+  else branchesRaw = Array.isArray(branchesRes.data) ? branchesRes.data : [];
+  let commitsRaw = [];
+  if (commitsRes.error) {
+    if (!/HTTP 409/.test(commitsRes.error)) warnings.push('最近提交读取失败');
+  } else {
+    commitsRaw = Array.isArray(commitsRes.data) ? commitsRes.data : [];
+  }
+  let releasesRaw = [];
+  if (releasesRes.error) warnings.push('Release 读取失败');
+  else releasesRaw = Array.isArray(releasesRes.data) ? releasesRes.data : [];
+
+  const commits = commitsRaw.slice(0, limit).map((item) => {
+    const commitObj = (item && item.commit) || {};
+    const authorObj = commitObj.author || {};
+    const sha = cleanText(item && item.sha);
+    const message = String(commitObj.message || '');
+    return {
+      shortHash: sha.slice(0, 7),
+      hash: sha,
+      subject: cleanText(message.split(/\r?\n/)[0] || ''),
+      author: cleanText(authorObj.name || (item && item.author && item.author.login) || ''),
+      date: cleanText(authorObj.date || ''),
+      refs: [],
+    };
+  });
+  if (commits[0]) commits[0].refs = [{ type: 'head', name: defaultBranch }];
+
+  const branches = [];
+  const seenBranch = new Set();
+  for (const branch of branchesRaw) {
+    const name = cleanText(branch && branch.name);
+    if (!name || seenBranch.has(name)) continue;
+    seenBranch.add(name);
+    branches.push({
+      name,
+      current: name === defaultBranch,
+      headShort: cleanText(branch && branch.commit && branch.commit.sha).slice(0, 7),
+      upstream: null,
+      subject: '',
+      date: '',
+    });
+  }
+  if (!seenBranch.has(defaultBranch)) {
+    branches.unshift({
+      name: defaultBranch,
+      current: true,
+      headShort: commits[0] ? commits[0].shortHash : '',
+      upstream: null,
+      subject: '',
+      date: '',
+    });
+  }
+
+  const releases = releasesRaw
+    .filter((item) => item && !item.draft)
+    .map((item) => {
+      const tag = cleanText(item.tag_name || item.name || '');
+      const bodyLine = firstLineText(item.body || item.name || tag);
+      const targetRaw = cleanText(item.target_commitish);
+      const targetShort = /^[0-9a-f]{7,40}$/i.test(targetRaw) ? targetRaw.slice(0, 7) : '';
+      return {
+        name: tag || cleanText(item.name) || '未命名版本',
+        type: 'github',
+        tagShort: '',
+        targetShort,
+        date: cleanText(item.published_at || item.created_at || ''),
+        subject: bodyLine || '暂无发布说明',
+        tagger: cleanText(item.author && item.author.login) || 'GitHub',
+        prerelease: Boolean(item.prerelease),
+      };
+    });
+
+  const result = {
+    input: entry.repo,
+    name: cleanText(info && info.name) || parsed.repo,
+    cloud: true,
+    provider: 'github',
+    fullName: full,
+    htmlUrl: cleanText(info && info.html_url) || `https://github.com/${full}`,
+    description: cleanText(info && info.description),
+    private: Boolean(info && info.private),
+    stars: countOf(info && info.stargazers_count),
+    pushedAt: cleanText(info && info.pushed_at),
+    root: `github.com/${full}`,
+    branch: defaultBranch,
+    detached: false,
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+    empty: commits.length === 0,
+    status: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0 },
+    commits,
+    branches,
+    releases,
+    releaseCount: releases.length,
+    warning: warnings.join('；'),
+  };
+
+  if (ctx.storage && typeof ctx.storage.set === 'function') {
+    try { await ctx.storage.set(cacheKey, { cachedAt: now, data: result }); } catch (_) { /* 忽略缓存写入失败 */ }
+  }
+  return entry.name ? { ...result, name: entry.name } : result;
+}
+
+async function loadLocalRepos(ctx, localEntries, limit, scanChildren) {
+  const pathToName = new Map(localEntries.map((entry) => [entry.path, entry.name]));
+  const paths = localEntries.map((entry) => entry.path);
+  const data = await ctx.sidecar.call('git.inspect', { paths, limit, scanChildren });
+  const repos = (Array.isArray(data && data.repos) ? data.repos : []).map((repo) => {
+    if (!repo || repo.error) return repo;
+    const override = pathToName.get(repo.input);
+    if (override) return { ...repo, name: override };
+    return repo;
+  });
+  return {
+    repos,
+    truncated: countOf(data && data.truncated),
+    gitVersion: cleanText(data && data.gitVersion),
+  };
+}
+
 export default {
   id: 'git-manager',
   name: 'Git 管理',
@@ -592,12 +892,14 @@ export default {
     const options = (ctx && ctx.options) || {};
     const action = String(options.__action || '');
     const mode = await resolveMode(ctx || {}, action);
-    const paths = parsePaths(options.repos);
+    const localEntries = parseLocalEntries(options.localRepos, options.repos);
+    const cloudEntries = parseCloudEntries(options.cloudRepos);
+    const token = cleanText(options.githubToken);
     const limit = clampInt(options.limit, 1, 12, 5);
     const scanChildren = !(options.scanChildren === false || options.scanChildren === 'false' || options.scanChildren === 0 || options.scanChildren === '0');
     const latency = () => Math.max(0, Math.round(((typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now()) - started));
 
-    if (!paths.length) {
+    if (!localEntries.length && !cloudEntries.length) {
       return {
         view: 'html',
         html: emptyHtml(mode),
@@ -608,7 +910,7 @@ export default {
       };
     }
 
-    if (!ctx.sidecar || typeof ctx.sidecar.call !== 'function') {
+    if (localEntries.length && (!ctx.sidecar || typeof ctx.sidecar.call !== 'function')) {
       return {
         view: 'text',
         text: '当前宿主没有启用 Python sidecar，读不到本机 Git 仓库。',
@@ -616,9 +918,18 @@ export default {
       };
     }
 
-    let data;
+    const forceCloud = action === 'refresh';
+    const localTask = localEntries.length
+      ? loadLocalRepos(ctx, localEntries, limit, scanChildren)
+      : Promise.resolve({ repos: [], truncated: 0, gitVersion: '' });
+    const cloudTask = cloudEntries.length
+      ? Promise.all(cloudEntries.map((entry) => fetchCloudRepo(ctx, token, entry, limit, forceCloud, now)))
+      : Promise.resolve([]);
+
+    let localData;
+    let cloudRepos;
     try {
-      data = await ctx.sidecar.call('git.inspect', { paths, limit, scanChildren });
+      [localData, cloudRepos] = await Promise.all([localTask, cloudTask]);
     } catch (err) {
       const message = err && err.message ? err.message : String(err || '未知错误');
       return {
@@ -631,14 +942,23 @@ export default {
       };
     }
 
+    const allRepos = [...(localData.repos || []), ...cloudRepos];
+    const data = {
+      repos: allRepos,
+      truncated: countOf(localData.truncated) + Math.max(0, allRepos.length - MAX_SHOWN_REPOS),
+      gitVersion: localData.gitVersion || '',
+    };
+    const runtime = localEntries.length && cloudEntries.length
+      ? 'Python + GitHub API'
+      : cloudEntries.length ? 'GitHub API' : 'Python';
     return {
       view: 'html',
       html: renderResult(data, mode, now),
       actions: [],
       latencyMs: latency(),
       updatedAt,
-      pluginRuntime: 'Python',
-      hint: data && data.gitVersion ? `git ${data.gitVersion}` : '',
+      pluginRuntime: runtime,
+      hint: localData.gitVersion ? `git ${localData.gitVersion}` : '',
     };
   },
 };

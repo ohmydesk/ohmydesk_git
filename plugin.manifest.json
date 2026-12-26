@@ -2,17 +2,20 @@
   "schema": 1,
   "id": "git-manager",
   "name": "Git 管理",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "Ohmydesk",
-  "description": "在桌面以可切换的树形/列表/Release 视图查看本机 Git 仓库的分支、工作区改动、最近提交与发布版本。",
+  "description": "在桌面以可切换的树形/列表/Release 视图查看本地与 GitHub 云端 Git 仓库的分支、改动、提交与发布版本。",
   "tags": [
     "开发与工具",
     "Git"
   ],
   "entry": "./plugin.js",
-  "cors": [],
+  "cors": [
+    "https://api.github.com"
+  ],
   "apis": [
-    "storage"
+    "storage",
+    "http"
   ],
   "nativeHost": [],
   "sidecar": {
@@ -21,18 +24,57 @@
   },
   "settings": [
     {
-      "key": "repos",
-      "label": "Git 仓库路径",
-      "type": "textarea",
+      "key": "localRepos",
+      "label": "本地仓库目录",
+      "type": "list",
+      "default": [],
+      "columns": [
+        {
+          "key": "path",
+          "label": "本地路径",
+          "placeholder": "C:\\Ohmydesk\\main"
+        },
+        {
+          "key": "name",
+          "label": "显示名（可选）",
+          "placeholder": "Ohmydesk"
+        }
+      ],
+      "hint": "每行一个本机 Git 仓库或工作区目录；目录本身不是仓库时会自动扫描下一级子目录（最多 8 个）"
+    },
+    {
+      "key": "cloudRepos",
+      "label": "云端仓库（GitHub）",
+      "type": "list",
+      "default": [],
+      "columns": [
+        {
+          "key": "repo",
+          "label": "云端仓库",
+          "placeholder": "owner/repo 或 GitHub 链接"
+        },
+        {
+          "key": "name",
+          "label": "显示名（可选）",
+          "placeholder": "Ohmydesk Git 插件"
+        }
+      ],
+      "hint": "每行一个 GitHub 仓库；公开仓库可直接读取，私有仓库或 API 限流时可在下方填写 Token"
+    },
+    {
+      "key": "githubToken",
+      "label": "GitHub Token（可选）",
+      "type": "text",
+      "secret": true,
       "default": "",
-      "hint": "每行一个本机路径，例如 C:\\Ohmydesk\\main；以 # 开头的行会忽略"
+      "hint": "只保存在本机插件设置，用于访问私有云端仓库或提高 GitHub API 限额；不填写时只请求公开数据"
     },
     {
       "key": "scanChildren",
-      "label": "扫描下一级仓库",
+      "label": "扫描下一级本地仓库",
       "type": "switch",
       "default": true,
-      "hint": "路径本身不是 Git 仓库时，自动扫描它的下一级子文件夹（最多 8 个仓库）"
+      "hint": "本地路径本身不是 Git 仓库时，自动扫描它的下一级子文件夹（最多 8 个仓库）"
     },
     {
       "key": "limit",
@@ -49,7 +91,7 @@
       "default": 60,
       "min": 5,
       "max": 3600,
-      "hint": "每次刷新都在本机读取 git status 与 git log"
+      "hint": "本地仓库每次刷新都读取 git；云端仓库会缓存 5 分钟，点击刷新可强制重读"
     }
   ],
   "risk": "high"
