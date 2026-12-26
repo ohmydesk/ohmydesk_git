@@ -456,6 +456,7 @@ try {
   }));
   ok(cloudOnly.view === 'html' && cloudOnly.pluginRuntime === 'GitHub API', '仅配置云端仓库时无需 sidecar 也能渲染');
   ok(cloudOnly.html.includes('Git 插件') && cloudOnly.html.includes('GitHub 云端'), '云端仓库显示自定义名称与 GitHub 徽标');
+  ok(cloudOnly.html.includes('github.com/ohmydesk/ohmydesk_git') && cloudOnly.html.includes('★ 12'), '云端仓库显示 GitHub 地址与 Stars 数量');
   ok(cloudOnly.html.includes('默认分支') && cloudOnly.html.includes('main'), '云端仓库显示默认分支');
   ok(cloudOnly.html.includes('feat: cloud support') && cloudOnly.html.includes('Ohmydesk Bot'), '云端仓库显示最近提交与作者');
   ok(cloudOnly.html.includes('dev') && cloudOnly.html.includes('最新提交'), '树形视图列出云端仓库的其他分支');
@@ -511,6 +512,7 @@ try {
   ok(mixed.html.includes('本地主仓') && mixed.html.includes('Git 插件'), '本地与云端仓库可以同时配置并合并展示');
   ok(mixed.html.includes('不存在或无权限访问'), '云端仓库 404 显示友好的错误文案');
   ok(mixed.html.includes('共 3 个仓库') && mixed.pluginRuntime === 'Python + GitHub API', '本地 + 云端混合渲染统计总仓库数');
+  ok(mixed.html.includes('本地 1 · GitHub 1'), '混合仓库 Footer 显示本地与 GitHub 仓库数量汇总');
 
   const badCloud = await plugin.run({
     options: { cloudRepos: [{ repo: 'not a repo!' }], limit: 2 },

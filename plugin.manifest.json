@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "git-manager",
   "name": "Git 管理",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "author": "Ohmydesk",
   "description": "在桌面以可切换的树形/列表/Release 视图查看本地与 GitHub 云端 Git 仓库的分支、改动、提交与发布版本。",
   "tags": [

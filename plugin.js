@@ -1,5 +1,5 @@
 /*
- * Git 管理（v0.4.0）：桌面卡片内查看本地与 GitHub 云端 Git 仓库的分支、状态、最近提交与发布版本。
+ * Git 管理（v0.5.0）：桌面卡片内查看本地与 GitHub 云端 Git 仓库的分支、状态、最近提交与发布版本。
  *
  * 支持三种可切换视图：
  *   - 树形（默认）：仓库 → 分支 → 提交的层级树，当前分支展开提交时间线；
@@ -16,7 +16,7 @@ export const manifest = {
   schema: 1,
   id: 'git-manager',
   name: 'Git 管理',
-  version: '0.4.0',
+  version: '0.5.0',
   author: 'Ohmydesk',
   description: '在桌面以可切换的树形/列表/Release 视图查看本地与 GitHub 云端 Git 仓库的分支、改动、提交与发布版本。',
   tags: ['开发与工具', 'Git'],
@@ -91,7 +91,66 @@ const MAX_TREE_BRANCHES = 3;
 const MAX_RELEASE_ITEMS = 3;
 const CLOUD_CACHE_TTL = 5 * 60 * 1000;
 const GITHUB_API = 'https://api.github.com';
-const HASH_STYLE = 'flex:none;padding:1px 4px;border-radius:4px;background-color:var(--color-surface);color:var(--color-foreground-subtlest);font-size:9px;line-height:1.4';
+const HASH_STYLE = 'flex:none;padding:1px 5px;border-radius:5px;background-color:var(--color-surface);border:1px solid var(--color-border);color:var(--color-foreground-subtlest);font-size:9px;line-height:1.4;letter-spacing:0.02em';
+const PANEL_STYLE = 'display:flex;flex-direction:column;gap:0;min-width:0;padding:11px 12px;border-radius:13px;background:linear-gradient(155deg, color-mix(in srgb, var(--color-foreground) 4%, transparent), transparent 46%);background-color:color-mix(in srgb, var(--color-surface) 60%, transparent);border:1px solid var(--color-border)';
+const TILE_LOCAL_STYLE = 'width:26px;height:26px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex:none;background-color:color-mix(in srgb, var(--color-foreground) 8%, transparent);border:1px solid var(--color-border);color:var(--color-foreground-subtle);font-size:11px;font-weight:700;line-height:1';
+const TILE_CLOUD_STYLE = 'width:26px;height:26px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex:none;background-color:color-mix(in srgb, var(--color-link) 13%, transparent);border:1px solid color-mix(in srgb, var(--color-link) 24%, transparent);color:var(--color-link);font-size:8.5px;font-weight:700;letter-spacing:0.02em;line-height:1';
+
+function monogramFor(name) {
+  const chars = Array.from(cleanText(name) || 'G');
+  return (chars[0] || 'G').toUpperCase();
+}
+
+function repoMark(repo, name) {
+  if (repo && repo.cloud) return `<span style="${TILE_CLOUD_STYLE}">GH</span>`;
+  return `<span style="${TILE_LOCAL_STYLE}">${esc(monogramFor(name))}</span>`;
+}
+
+function repoSubtitle(repo) {
+  if (!repo) return '';
+  if (repo.cloud) {
+    const full = cleanText(repo.fullName || '');
+    return full ? `github.com/${full}` : (cleanText(repo.root) || 'GitHub');
+  }
+  return cleanText(repo.root || repo.input || '') || '本地仓库';
+}
+
+function starBadge(repo) {
+  const stars = countOf(repo && repo.stars);
+  if (!repo || !repo.cloud || !stars) return '';
+  return `<span style="display:inline-flex;align-items:center;gap:3px;flex:none;padding:2px 7px;border-radius:999px;background-color:var(--color-surface);border:1px solid var(--color-border);color:var(--color-foreground-subtle);font-size:9px;font-weight:600;line-height:1.4;white-space:nowrap" title="GitHub Stars">★ ${stars}</span>`;
+}
+
+function repoHeaderHtml(repo, name, subtitle, rightHtml) {
+  const rawName = cleanText(name) || '仓库';
+  const nameTitle = cleanText(repo && repo.description) || rawName;
+  const sub = cleanText(subtitle) || repoSubtitle(repo);
+  return `<div style="display:flex;align-items:center;gap:9px;min-width:0">
+    ${repoMark(repo, rawName)}
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px">
+      <span style="font-size:12.5px;font-weight:650;line-height:1.35;color:var(--color-foreground);overflow:hidden;white-space:nowrap" title="${esc(nameTitle)}">${esc(fitText(rawName, 26))}</span>
+      <span style="font-size:9.5px;line-height:1.35;color:var(--color-foreground-subtlest);overflow:hidden;white-space:nowrap" title="${esc(sub)}">${esc(fitText(sub, 44))}</span>
+    </div>
+    <div style="display:inline-flex;align-items:center;gap:5px;flex:none">${rightHtml || ''}</div>
+  </div>`;
+}
+
+function errorRepoSection(repo) {
+  const rawLabel = cleanText((repo && (repo.name || repo.input)) || '仓库');
+  const label = fitText(rawLabel, 26);
+  const sub = cleanText(repo && (repo.input || '')) || (repo && repo.cloud ? 'GitHub' : '本地路径');
+  return `<section style="${PANEL_STYLE};gap:6px">
+    <div style="display:flex;align-items:center;gap:9px;min-width:0">
+      ${repoMark(repo, rawLabel)}
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px">
+        <span style="font-size:12.5px;font-weight:650;line-height:1.35;color:var(--color-foreground);overflow:hidden;white-space:nowrap" title="${esc(rawLabel)}">${esc(label)}</span>
+        <span style="font-size:9.5px;line-height:1.35;color:var(--color-foreground-subtlest);overflow:hidden;white-space:nowrap" title="${esc(sub)}">${esc(fitText(sub, 44))}</span>
+      </div>
+      <span style="flex:none;padding:2px 8px;border-radius:999px;font-size:9.5px;font-weight:600;line-height:1.4;background-color:var(--color-destructive-surface);color:var(--color-destructive-surface-foreground);border:1px solid color-mix(in srgb, var(--color-destructive) 24%, transparent)">不可用</span>
+    </div>
+    <div style="font-size:10.5px;line-height:1.5;color:var(--color-warning-surface-foreground);overflow-wrap:break-word;padding-left:35px">${esc(cleanText(repo && repo.error) || '不是 Git 仓库')}</div>
+  </section>`;
+}
 
 function esc(value) {
   return String(value == null ? '' : value)
@@ -272,18 +331,18 @@ function statusInfo(repo) {
 
 function statusPill(info) {
   if (info.clean) {
-    return `<span style="display:inline-flex;align-items:center;gap:5px;flex:none;padding:2px 8px;border-radius:999px;background-color:var(--color-success-surface);color:var(--color-success-surface-foreground);font-size:9.5px;font-weight:600;line-height:1.4;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background-color:var(--color-success);flex:none"></span>干净</span>`;
+    return `<span style="display:inline-flex;align-items:center;gap:5px;flex:none;padding:2px 8px;border-radius:999px;background-color:var(--color-success-surface);color:var(--color-success-surface-foreground);border:1px solid color-mix(in srgb, var(--color-success) 22%, transparent);font-size:9.5px;font-weight:600;line-height:1.4;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background-color:var(--color-success);flex:none"></span>干净</span>`;
   }
   const bg = info.conflicted ? 'var(--color-destructive-surface)' : 'var(--color-warning-surface)';
   const fg = info.conflicted ? 'var(--color-destructive-surface-foreground)' : 'var(--color-warning-surface-foreground)';
   const dot = info.conflicted ? 'var(--color-destructive)' : 'var(--color-warning)';
-  return `<span style="display:inline-flex;align-items:center;gap:5px;flex:none;padding:2px 8px;border-radius:999px;background-color:${bg};color:${fg};font-size:9.5px;font-weight:600;line-height:1.4;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background-color:${dot};flex:none"></span>${info.total} 处改动</span>`;
+  return `<span style="display:inline-flex;align-items:center;gap:5px;flex:none;padding:2px 8px;border-radius:999px;background-color:${bg};color:${fg};border:1px solid color-mix(in srgb, ${dot} 24%, transparent);font-size:9.5px;font-weight:600;line-height:1.4;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background-color:${dot};flex:none"></span>${info.total} 处改动</span>`;
 }
 
 function repoHeaderBadge(repo, info) {
   if (repo && repo.cloud) {
     const label = repo.private ? 'GitHub · 私有' : 'GitHub 云端';
-    return `<span style="display:inline-flex;align-items:center;gap:5px;flex:none;padding:2px 8px;border-radius:999px;background-color:color-mix(in srgb, var(--color-link) 14%, transparent);color:var(--color-link);font-size:9.5px;font-weight:600;line-height:1.4;white-space:nowrap" title="来自 GitHub API 的云端仓库"><span style="width:5px;height:5px;border-radius:50%;background-color:var(--color-link);flex:none"></span>${label}</span>`;
+    return `<span style="display:inline-flex;align-items:center;gap:5px;flex:none;padding:2px 8px;border-radius:999px;background-color:color-mix(in srgb, var(--color-link) 12%, transparent);color:var(--color-link);border:1px solid color-mix(in srgb, var(--color-link) 24%, transparent);font-size:9.5px;font-weight:600;line-height:1.4;white-space:nowrap" title="来自 GitHub API 的云端仓库"><span style="width:5px;height:5px;border-radius:50%;background-color:var(--color-link);flex:none"></span>${label}</span>`;
   }
   return statusPill(info);
 }
@@ -299,7 +358,12 @@ function chip(label, count, tone) {
     : tone === 'info'
       ? 'var(--color-link)'
       : 'var(--color-warning-surface-foreground)';
-  return `<span style="display:inline-flex;flex:none;align-items:center;gap:3px;padding:1px 6px;border-radius:5px;font-size:9.5px;line-height:1.45;white-space:nowrap;background-color:${bg};color:${fg}">${esc(label)} <b style="font-weight:650">${count}</b></span>`;
+  const dot = tone === 'danger'
+    ? 'var(--color-destructive)'
+    : tone === 'info'
+      ? 'var(--color-link)'
+      : 'var(--color-warning)';
+  return `<span style="display:inline-flex;flex:none;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;font-size:9px;line-height:1.4;font-weight:500;white-space:nowrap;background-color:${bg};color:${fg}"><span style="width:4px;height:4px;border-radius:50%;background-color:${dot};flex:none"></span>${esc(label)} <b style="font-weight:650">${count}</b></span>`;
 }
 
 function statusChips(info) {
@@ -317,13 +381,13 @@ function aheadBehindHtml(repo) {
   const upstream = cleanText(repo && repo.upstream);
   const out = [];
   if (ahead) {
-    out.push(`<span style="flex:none;font-size:9.5px;font-weight:600;color:var(--color-success-surface-foreground);white-space:nowrap" title="领先 ${esc(upstream || '上游')} ${ahead} 个提交">领先 ${ahead}</span>`);
+    out.push(`<span style="flex:none;padding:2px 7px;border-radius:999px;background-color:var(--color-success-surface);color:var(--color-success-surface-foreground);font-size:9px;font-weight:600;line-height:1.4;white-space:nowrap" title="领先 ${esc(upstream || '上游')} ${ahead} 个提交">领先 ${ahead}</span>`);
   }
   if (behind) {
-    out.push(`<span style="flex:none;font-size:9.5px;font-weight:600;color:var(--color-warning-surface-foreground);white-space:nowrap" title="落后 ${esc(upstream || '上游')} ${behind} 个提交">落后 ${behind}</span>`);
+    out.push(`<span style="flex:none;padding:2px 7px;border-radius:999px;background-color:var(--color-warning-surface);color:var(--color-warning-surface-foreground);font-size:9px;font-weight:600;line-height:1.4;white-space:nowrap" title="落后 ${esc(upstream || '上游')} ${behind} 个提交">落后 ${behind}</span>`);
   }
   if (upstream && !ahead && !behind) {
-    out.push(`<span style="flex:none;font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap" title="与上游 ${esc(upstream)} 同步">已同步</span>`);
+    out.push(`<span style="flex:none;padding:2px 7px;border-radius:999px;background-color:var(--color-surface);border:1px solid var(--color-border);font-size:9px;font-weight:500;line-height:1.4;color:var(--color-foreground-subtlest);white-space:nowrap" title="与上游 ${esc(upstream)} 同步">已同步</span>`);
   }
   return out.join('');
 }
@@ -353,38 +417,44 @@ function commitTitle(commit, now) {
 }
 
 function renderToolbar(mode) {
-  const tab = (action, label, active) => `<span role="button" data-plugin-action="${action}" style="display:inline-flex;align-items:center;justify-content:center;padding:3px 11px;border-radius:7px;font-size:10.5px;line-height:1.4;font-weight:${active ? 650 : 500};white-space:nowrap;background-color:${active ? 'var(--color-foreground)' : 'transparent'};color:${active ? 'var(--color-background)' : 'var(--color-foreground-subtle)'}">${label}</span>`;
+  const tab = (action, label, active) => `<span role="button" data-plugin-action="${action}" style="display:inline-flex;align-items:center;justify-content:center;padding:4px 12px;border-radius:8px;font-size:10.5px;line-height:1.4;font-weight:${active ? 650 : 500};letter-spacing:0.01em;white-space:nowrap;background-color:${active ? 'var(--color-foreground)' : 'transparent'};color:${active ? 'var(--color-background)' : 'var(--color-foreground-subtle)'};box-shadow:${active ? '0 1px 3px rgba(0, 0, 0, 0.22)' : 'none'}">${label}</span>`;
   return `<div data-plugin-view="${mode}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:0">
-    <div style="display:inline-flex;align-items:center;gap:1px;padding:2px;border-radius:9px;background-color:var(--color-surface);border:1px solid var(--color-border);flex:none">
+    <div style="display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:11px;background-color:var(--color-surface);border:1px solid var(--color-border);flex:none">
       ${tab('view-tree', '树形', mode === 'tree')}
       ${tab('view-list', '列表', mode === 'list')}
       ${tab('view-release', 'Release', mode === 'release')}
     </div>
-    <span role="button" data-plugin-action="refresh" title="刷新 Git 状态" style="display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border-radius:8px;font-size:10.5px;line-height:1.4;color:var(--color-foreground-subtle);background-color:var(--color-surface);border:1px solid var(--color-border);white-space:nowrap;flex:none">↻ 刷新</span>
+    <span role="button" data-plugin-action="refresh" title="刷新 Git 状态" style="display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:9px;font-size:10.5px;line-height:1.4;font-weight:500;color:var(--color-foreground-subtle);background-color:var(--color-surface);border:1px solid var(--color-border);box-shadow:0 1px 2px rgba(0, 0, 0, 0.08);white-space:nowrap;flex:none"><span style="font-size:11.5px;line-height:1;flex:none">↻</span>刷新</span>
   </div>`;
 }
 
 function emptyHtml(mode) {
-  return `<div style="display:flex;flex-direction:column;gap:10px;width:100%;min-width:0">
+  return `<div style="display:flex;flex-direction:column;gap:11px;width:100%;min-width:0">
     ${renderToolbar(mode)}
-    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:108px;padding:4px 6px;text-align:center;width:100%">
-      <div style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--color-foreground-subtlest);line-height:1">
-        <span style="width:6px;height:6px;border-radius:50%;background-color:var(--color-foreground-subtlest);flex:none"></span>
-        <span style="width:12px;height:1px;background-color:var(--color-border-hover);display:block"></span>
-        <span style="width:5px;height:5px;border-radius:50%;border:1.5px solid var(--color-foreground-subtlest);display:block"></span>
+    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-height:138px;padding:16px 12px;text-align:center;width:100%;border-radius:13px;border:1px dashed var(--color-border-hover);background-color:var(--color-surface)">
+      <div style="width:32px;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:none;background-color:var(--color-card);border:1px solid var(--color-border);box-shadow:0 2px 6px rgba(0, 0, 0, 0.08);font-size:15px;line-height:1;color:var(--color-foreground-subtle)">⎇</div>
+      <div style="display:flex;flex-direction:column;gap:3px">
+        <div style="font-size:12px;font-weight:650;color:var(--color-foreground)">还没有配置 Git 仓库</div>
+        <div style="font-size:10.5px;line-height:1.55;color:var(--color-foreground-subtle)">打开卡片设置，添加「本地仓库目录」或「云端仓库」</div>
       </div>
-      <div style="font-size:12px;font-weight:600;color:var(--color-foreground)">还没有配置 Git 仓库</div>
-      <div style="font-size:11px;line-height:1.55;color:var(--color-foreground-subtle)">打开卡片设置，添加「本地仓库目录」或「云端仓库」<br>例如 C:\\Ohmydesk\\main 或 ohmydesk/ohmydesk_git</div>
+      <div style="display:flex;align-items:center;justify-content:center;gap:5px;flex-wrap:wrap;margin-top:2px">
+        <code style="${HASH_STYLE}">C:\\Ohmydesk\\main</code>
+        <span style="font-size:9px;color:var(--color-foreground-subtlest)">或</span>
+        <code style="${HASH_STYLE}">ohmydesk/ohmydesk_git</code>
+      </div>
     </div>
   </div>`;
 }
 
 function errorHtml(mode, message) {
-  return `<div style="display:flex;flex-direction:column;gap:10px;width:100%;min-width:0">
+  return `<div style="display:flex;flex-direction:column;gap:11px;width:100%;min-width:0">
     ${renderToolbar(mode)}
-    <div style="display:flex;flex-direction:column;gap:5px;padding:9px 10px;border-radius:9px;background-color:var(--color-warning-surface);color:var(--color-warning-surface-foreground);width:100%">
-      <div style="font-size:11.5px;font-weight:600">Git 状态读取失败</div>
-      <div style="font-size:10.5px;line-height:1.5;overflow-wrap:break-word">${esc(message)}</div>
+    <div style="display:flex;flex-direction:column;gap:6px;padding:11px 12px;border-radius:13px;background-color:var(--color-warning-surface);border:1px solid color-mix(in srgb, var(--color-warning) 24%, transparent);width:100%">
+      <div style="display:flex;align-items:center;gap:7px">
+        <span style="width:20px;height:20px;border-radius:50%;background-color:var(--color-warning);color:var(--color-background);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;line-height:1;flex:none">!</span>
+        <span style="font-size:11.5px;font-weight:650;color:var(--color-warning-surface-foreground)">Git 状态读取失败</span>
+      </div>
+      <div style="font-size:10.5px;line-height:1.55;color:var(--color-warning-surface-foreground);overflow-wrap:break-word;padding-left:27px">${esc(message)}</div>
     </div>
   </div>`;
 }
@@ -398,15 +468,18 @@ function treeCommitRow(commit, index, total, now) {
   const refs = Array.isArray(commit.refs) ? commit.refs.slice(0, 2) : [];
   const refsHtml = refs.map(refBadge).join('');
   const hash = shortText(commit.shortHash || commit.hash || '???????', 9);
+  const lineColor = 'var(--color-border)';
   return `<div style="display:flex;gap:0;min-width:0" title="${esc(commitTitle(commit, now))}">
-    <div style="width:14px;flex:none;display:flex;flex-direction:column;align-items:center">
-      <div style="width:2px;height:${latest ? '3px' : '0'};background-color:var(--color-border);flex:none"></div>
-      <div style="width:${latest ? '9px' : '7px'};height:${latest ? '9px' : '7px'};border-radius:50%;flex:none;background-color:${latest ? 'var(--color-foreground)' : 'var(--color-card)'};border:2px solid ${latest ? 'var(--color-foreground)' : 'var(--color-border-hover)'}"></div>
-      <div style="width:2px;flex:1;min-height:${last ? '0' : '8px'};background-color:${last ? 'transparent' : 'var(--color-border)'}"></div>
+    <div style="width:16px;flex:none;display:flex;flex-direction:column;align-items:center">
+      <div style="width:2px;height:${latest ? '4px' : '0'};background-color:${lineColor};flex:none"></div>
+      ${latest
+        ? `<div style="width:9px;height:9px;border-radius:50%;flex:none;background-color:var(--color-foreground);box-shadow:0 0 0 3px color-mix(in srgb, var(--color-foreground) 10%, transparent)"></div>`
+        : `<div style="width:7px;height:7px;border-radius:50%;flex:none;background-color:transparent;border:1.5px solid var(--color-border-hover)"></div>`}
+      <div style="width:2px;flex:1;min-height:${last ? '0' : '10px'};background-color:${last ? 'transparent' : lineColor}"></div>
     </div>
-    <div style="flex:1;min-width:0;padding:0 0 ${last ? '1px' : '8px'} 6px;display:flex;flex-direction:column;gap:2px">
+    <div style="flex:1;min-width:0;padding:0 0 ${last ? '1px' : '9px'} 7px;display:flex;flex-direction:column;gap:2px">
       <div style="display:flex;align-items:center;gap:6px;min-width:0">
-        <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:11.5px;line-height:1.45;font-weight:${latest ? 600 : 500};color:var(--color-foreground)">${esc(subject)}</span>
+        <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:11.5px;line-height:1.45;font-weight:${latest ? 600 : 500};color:${latest ? 'var(--color-foreground)' : 'var(--color-foreground-subtle)'}">${esc(subject)}</span>
         <span style="flex:none;font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap">${esc(time)}</span>
       </div>
       <div style="display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden">
@@ -421,9 +494,9 @@ function treeCommitRow(commit, index, total, now) {
 function treeCommitList(repo, now) {
   const commits = Array.isArray(repo.commits) ? repo.commits : [];
   if (!commits.length) {
-    return `<div style="display:flex;align-items:center;gap:6px;padding:2px 0 0 13px;font-size:10.5px;color:var(--color-foreground-subtlest)">${repo.empty ? '还没有提交' : '暂无提交记录'}</div>`;
+    return `<div style="display:flex;align-items:center;gap:6px;margin-top:9px;padding-left:2px;font-size:10.5px;color:var(--color-foreground-subtlest)">${repo.empty ? '还没有提交' : '暂无提交记录'}</div>`;
   }
-  return `<div style="display:flex;flex-direction:column;min-width:0;margin-top:2px">${commits.map((commit, index) => treeCommitRow(commit, index, commits.length, now)).join('')}</div>`;
+  return `<div style="display:flex;flex-direction:column;min-width:0;margin-top:9px">${commits.map((commit, index) => treeCommitRow(commit, index, commits.length, now)).join('')}</div>`;
 }
 
 function treeOtherBranch(branch, now) {
@@ -431,36 +504,26 @@ function treeOtherBranch(branch, now) {
   if (!name) return '';
   const time = relativeTime(branch.date, now);
   const subjectRaw = cleanText(branch.subject);
-  const subject = subjectRaw ? fitText(subjectRaw, 36) : '最新提交';
+  const subject = subjectRaw ? fitText(subjectRaw, 34) : '最新提交';
   const hash = branch.headShort ? `<code style="${HASH_STYLE}">${esc(shortText(branch.headShort, 9))}</code>` : '';
-  return `<div style="display:flex;flex-direction:column;gap:2px;min-width:0">
-    <div style="display:flex;align-items:center;gap:6px;min-width:0">
-      <span style="width:7px;height:7px;border-radius:50%;border:1.5px solid var(--color-border-hover);background-color:var(--color-card);flex:none"></span>
-      <span style="font-size:11px;font-weight:550;color:var(--color-foreground-subtle);overflow:hidden;white-space:nowrap" title="${esc(name)}">${esc(fitText(name, 24))}</span>
-      <span style="flex:1;min-width:0"></span>
-      <span style="flex:none;font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap">${esc(time)}</span>
-    </div>
-    <div style="display:flex;align-items:center;gap:6px;padding-left:13px;min-width:0">
-      <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:10px;color:var(--color-foreground-subtlest)">${esc(subject)}</span>
-      ${hash}
+  return `<div style="display:flex;align-items:center;gap:7px;min-width:0;padding:6px 8px;border-radius:9px;background-color:color-mix(in srgb, var(--color-foreground) 2.5%, transparent);border:1px solid color-mix(in srgb, var(--color-border) 55%, transparent)">
+    <span style="width:7px;height:7px;border-radius:50%;border:1.5px solid var(--color-border-hover);background-color:transparent;flex:none"></span>
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px">
+      <div style="display:flex;align-items:center;gap:6px;min-width:0">
+        <span style="font-size:11px;font-weight:600;line-height:1.4;color:var(--color-foreground-subtle);overflow:hidden;white-space:nowrap" title="${esc(name)}">${esc(fitText(name, 24))}</span>
+        <span style="flex:1;min-width:0"></span>
+        <span style="flex:none;font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap">${esc(time)}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;min-width:0">
+        <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:10px;color:var(--color-foreground-subtlest)">${esc(subject)}</span>
+        ${hash}
+      </div>
     </div>
   </div>`;
 }
 
 function treeRepo(repo, index, now) {
-  const separated = index > 0
-    ? 'padding-top:10px;border-top:1px solid var(--color-border)'
-    : 'padding-top:0';
-  if (!repo || repo.error) {
-    const label = fitText((repo && (repo.name || repo.input)) || '仓库', 24);
-    return `<section style="display:flex;flex-direction:column;gap:4px;min-width:0;${separated}">
-      <div style="display:flex;align-items:center;gap:6px;min-width:0">
-        <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12px;font-weight:650;color:var(--color-foreground)" title="${esc((repo && repo.input) || label)}">${esc(label)}</span>
-        <span style="flex:none;padding:1px 7px;border-radius:999px;font-size:9.5px;background-color:var(--color-destructive-surface);color:var(--color-destructive-surface-foreground)">不可用</span>
-      </div>
-      <div style="font-size:10.5px;line-height:1.45;color:var(--color-warning-surface-foreground);overflow-wrap:break-word">${esc(cleanText(repo && repo.error) || '不是 Git 仓库')}</div>
-    </section>`;
-  }
+  if (!repo || repo.error) return errorRepoSection(repo);
 
   const info = statusInfo(repo);
   const chips = statusChips(info).join('');
@@ -479,42 +542,39 @@ function treeRepo(repo, index, now) {
     ? `游离 HEAD @ ${repo.headShort || ''}`
     : `${repo.cloud ? '默认分支' : '当前分支'} ${currentName || 'HEAD'}${repo.upstream ? ` → ${repo.upstream}` : ''}`;
   const currentBadge = repo.cloud ? '默认分支' : '当前分支';
-  const repoHeaderTitle = cleanText(repo.description) || repoTitle;
   const warning = cleanText(repo.warning)
-    ? `<div style="font-size:9.5px;line-height:1.4;color:var(--color-warning-surface-foreground);overflow-wrap:break-word;padding-left:13px">${esc(repo.warning)}</div>`
+    ? `<div style="font-size:9.5px;line-height:1.45;color:var(--color-warning-surface-foreground);overflow-wrap:break-word;margin-top:8px;padding:6px 8px;border-radius:8px;background-color:var(--color-warning-surface)">${esc(repo.warning)}</div>`
+    : '';
+  const otherHtml = otherBranches.length
+    ? `<div style="display:flex;flex-direction:column;gap:5px;margin-top:9px;padding-top:8px;border-top:1px solid var(--color-border);min-width:0">
+        ${otherBranches.map((branch) => treeOtherBranch(branch, now)).join('')}
+        ${remainingBranches ? `<div style="font-size:9.5px;color:var(--color-foreground-subtlest);padding-left:2px">另有 ${remainingBranches} 个分支</div>` : ''}
+      </div>`
     : '';
 
-  return `<section style="display:flex;flex-direction:column;gap:0;min-width:0;${separated}">
-    <div style="display:flex;align-items:center;gap:7px;min-width:0">
-      <span style="font-size:9px;color:var(--color-foreground-subtlest);flex:none;line-height:1">▾</span>
-      <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--color-foreground)" title="${esc(repoHeaderTitle)}">${esc(fitText(repo.name || repoTitle || '仓库', 24))}</span>
-      ${repoHeaderBadge(repo, info)}
+  return `<section style="${PANEL_STYLE}">
+    ${repoHeaderHtml(repo, repo.name || repoTitle || '仓库', repoSubtitle(repo), `${starBadge(repo)}${repoHeaderBadge(repo, info)}`)}
+    <div style="display:flex;align-items:center;gap:7px;min-width:0;margin-top:10px;padding:7px 9px;border-radius:10px;background-color:var(--color-surface);border:1px solid var(--color-border)">
+      <span style="width:18px;height:18px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;flex:none;background-color:color-mix(in srgb, var(--color-foreground) 8%, transparent);color:var(--color-foreground-subtle);font-size:10px;line-height:1">⎇</span>
+      <span style="font-size:11.5px;font-weight:650;line-height:1.4;color:var(--color-foreground);overflow:hidden;white-space:nowrap;min-width:0" title="${esc(currentTitle)}">${esc(currentLabel)}</span>
+      <span style="flex:none;padding:1px 6px;border-radius:5px;background-color:color-mix(in srgb, var(--color-foreground) 9%, transparent);color:var(--color-foreground-subtle);font-size:8.5px;font-weight:600;line-height:1.45;white-space:nowrap">${currentBadge}</span>
+      <span style="flex:1;min-width:0"></span>
+      <span style="display:inline-flex;align-items:center;gap:5px;flex:none">${aheadBehindHtml(repo)}</span>
     </div>
-    <div style="display:flex;flex-direction:column;gap:6px;margin-left:4px;margin-top:6px;padding-left:11px;border-left:1px solid var(--color-border);min-width:0">
-      <div style="display:flex;flex-direction:column;gap:4px;min-width:0">
-        <div style="display:flex;align-items:center;gap:6px;min-width:0">
-          <span style="width:7px;height:7px;border-radius:50%;background-color:var(--color-foreground);flex:none"></span>
-          <span style="font-size:11.5px;font-weight:650;color:var(--color-foreground);overflow:hidden;white-space:nowrap" title="${esc(currentTitle)}">${esc(currentLabel)}</span>
-          <span style="flex:none;padding:1px 5px;border-radius:5px;background-color:var(--color-foreground);color:var(--color-background);font-size:8.5px;font-weight:650;line-height:1.45;white-space:nowrap">${currentBadge}</span>
-          <span style="flex:1;min-width:0"></span>
-          <span style="display:inline-flex;align-items:center;gap:5px;flex:none">${aheadBehindHtml(repo)}</span>
-        </div>
-        ${chips ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-left:13px">${chips}</div>` : ''}
-        ${treeCommitList(repo, now)}
-        ${warning}
-      </div>
-      ${otherBranches.map((branch) => treeOtherBranch(branch, now)).join('')}
-      ${remainingBranches ? `<div style="font-size:9.5px;color:var(--color-foreground-subtlest);padding-left:13px">另有 ${remainingBranches} 个分支</div>` : ''}
-    </div>
+    ${chips ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:7px;min-width:0">${chips}</div>` : ''}
+    ${treeCommitList(repo, now)}
+    ${otherHtml}
+    ${warning}
   </section>`;
 }
 
 function listCommitRow(commit, index, now) {
   const latest = index === 0;
-  const subject = fitText(cleanText(commit.subject) || '(无提交说明)', 38);
+  const subject = fitText(cleanText(commit.subject) || '(无提交说明)', 40);
   const time = relativeTime(commit.date, now);
   const hash = shortText(commit.shortHash || commit.hash || '???????', 9);
-  return `<div style="display:flex;align-items:center;gap:6px;min-width:0;line-height:1.55" title="${esc(commitTitle(commit, now))}">
+  return `<div style="display:flex;align-items:center;gap:7px;min-width:0;padding:2px 0;line-height:1.55" title="${esc(commitTitle(commit, now))}">
+    <span style="width:5px;height:5px;border-radius:50%;flex:none;background-color:${latest ? 'var(--color-foreground)' : 'var(--color-border-hover)'}"></span>
     <code style="${HASH_STYLE}">${esc(hash)}</code>
     <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:11px;color:${latest ? 'var(--color-foreground)' : 'var(--color-foreground-subtle)'};font-weight:${latest ? 550 : 400}">${esc(subject)}</span>
     <span style="flex:none;font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap">${esc(time)}</span>
@@ -522,19 +582,7 @@ function listCommitRow(commit, index, now) {
 }
 
 function listRepo(repo, index, now) {
-  const separated = index > 0
-    ? 'padding-top:10px;border-top:1px solid var(--color-border)'
-    : 'padding-top:0';
-  if (!repo || repo.error) {
-    const label = fitText((repo && (repo.name || repo.input)) || '仓库', 24);
-    return `<section style="display:flex;flex-direction:column;gap:4px;min-width:0;${separated}">
-      <div style="display:flex;align-items:center;gap:6px;min-width:0">
-        <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12px;font-weight:650;color:var(--color-foreground)" title="${esc((repo && repo.input) || label)}">${esc(label)}</span>
-        <span style="flex:none;padding:1px 7px;border-radius:999px;font-size:9.5px;background-color:var(--color-destructive-surface);color:var(--color-destructive-surface-foreground)">不可用</span>
-      </div>
-      <div style="font-size:10.5px;line-height:1.45;color:var(--color-warning-surface-foreground);overflow-wrap:break-word">${esc(cleanText(repo && repo.error) || '不是 Git 仓库')}</div>
-    </section>`;
-  }
+  if (!repo || repo.error) return errorRepoSection(repo);
 
   const info = statusInfo(repo);
   const chips = statusChips(info).join('');
@@ -547,29 +595,25 @@ function listRepo(repo, index, now) {
     ? `游离 HEAD @ ${repo.headShort || ''}`
     : `${repo.cloud ? '默认分支' : '当前分支'} ${repo.branch || 'HEAD'}${repo.upstream ? ` → ${repo.upstream}` : ''}`;
   const branchKind = repo.cloud ? '默认' : '分支';
-  const repoHeaderTitle = cleanText(repo.description) || repoTitle;
   const commits = Array.isArray(repo.commits) ? repo.commits : [];
   const commitsHtml = commits.length
     ? commits.map((commit, i) => listCommitRow(commit, i, now)).join('')
-    : `<div style="padding:2px 0;font-size:10.5px;color:var(--color-foreground-subtlest)">${repo.empty ? '仓库还没有提交' : '没有读到提交记录'}</div>`;
+    : `<div style="padding:4px 0;font-size:10.5px;color:var(--color-foreground-subtlest)">${repo.empty ? '仓库还没有提交' : '没有读到提交记录'}</div>`;
   const warning = cleanText(repo.warning)
-    ? `<div style="font-size:9.5px;line-height:1.4;color:var(--color-warning-surface-foreground);overflow-wrap:break-word">${esc(repo.warning)}</div>`
+    ? `<div style="font-size:9.5px;line-height:1.45;color:var(--color-warning-surface-foreground);overflow-wrap:break-word;margin-top:8px;padding:6px 8px;border-radius:8px;background-color:var(--color-warning-surface)">${esc(repo.warning)}</div>`
     : '';
 
-  return `<section style="display:flex;flex-direction:column;gap:5px;min-width:0;${separated}">
-    <div style="display:flex;align-items:center;gap:6px;min-width:0">
-      <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12px;font-weight:650;color:var(--color-foreground)" title="${esc(repoHeaderTitle)}">${esc(fitText(repo.name || repoTitle || '仓库', 24))}</span>
-      ${repoHeaderBadge(repo, info)}
-    </div>
-    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0">
-      <span style="display:inline-flex;align-items:center;gap:5px;flex:none;max-width:100%;padding:2px 7px;border-radius:6px;background-color:var(--color-surface);border:1px solid var(--color-border);font-size:10px;line-height:1.4;color:var(--color-foreground);white-space:nowrap;overflow:hidden" title="${esc(branchTitle)}">
-        <span style="font-size:8.5px;color:var(--color-foreground-subtlest);flex:none">${branchKind}</span>
-        <span style="overflow:hidden;white-space:nowrap;font-weight:600">${esc(branchText)}</span>
+  return `<section style="${PANEL_STYLE}">
+    ${repoHeaderHtml(repo, repo.name || repoTitle || '仓库', repoSubtitle(repo), `${starBadge(repo)}${repoHeaderBadge(repo, info)}`)}
+    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;margin-top:10px">
+      <span style="display:inline-flex;align-items:center;gap:5px;flex:none;max-width:100%;padding:3px 8px;border-radius:8px;background-color:var(--color-surface);border:1px solid var(--color-border);font-size:10px;line-height:1.4;color:var(--color-foreground);white-space:nowrap;overflow:hidden" title="${esc(branchTitle)}">
+        <span style="font-size:8.5px;color:var(--color-foreground-subtlest);flex:none;letter-spacing:0.02em">${branchKind}</span>
+        <span style="overflow:hidden;white-space:nowrap;font-weight:650">${esc(branchText)}</span>
       </span>
       ${ab}
       ${chips}
     </div>
-    <div style="display:flex;flex-direction:column;gap:1px;min-width:0;margin-top:1px">${commitsHtml}</div>
+    <div style="display:flex;flex-direction:column;gap:0;min-width:0;margin-top:9px;padding:7px 9px;border-radius:10px;background-color:var(--color-surface);border:1px solid var(--color-border)">${commitsHtml}</div>
     ${warning}
   </section>`;
 }
@@ -585,18 +629,24 @@ function releaseCard(release, index, now) {
   const date = relativeTime(release && release.date, now);
   const target = shortText(cleanText(release && (release.targetShort || release.tagShort)), 9);
   const tagger = fitText(cleanText(release && release.tagger) || 'Release', 18);
-  const accent = index === 0 ? 'var(--color-success)' : 'var(--color-border-hover)';
-  return `<div style="display:flex;gap:8px;min-width:0;padding:9px 10px 9px 9px;border-radius:10px;background-color:var(--color-surface);border:1px solid var(--color-border)">
+  const latest = index === 0;
+  const accent = latest
+    ? (pre ? 'var(--color-warning)' : 'var(--color-success)')
+    : 'var(--color-border-hover)';
+  const cardStyle = latest
+    ? `background:linear-gradient(135deg, ${pre ? 'color-mix(in srgb, var(--color-warning) 9%, transparent)' : 'color-mix(in srgb, var(--color-success) 9%, transparent)'}, transparent 58%);background-color:var(--color-surface);border:1px solid ${pre ? 'color-mix(in srgb, var(--color-warning) 28%, var(--color-border))' : 'color-mix(in srgb, var(--color-success) 28%, var(--color-border))'}`
+    : 'background-color:var(--color-surface);border:1px solid var(--color-border)';
+  return `<div style="display:flex;gap:9px;min-width:0;padding:10px 11px 10px 9px;border-radius:11px;${cardStyle}">
     <span style="width:3px;border-radius:999px;background-color:${accent};flex:none;align-self:stretch"></span>
-    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px">
       <div style="display:flex;align-items:center;gap:6px;min-width:0">
         <span style="font-size:12.5px;font-weight:700;line-height:1.35;color:var(--color-foreground);overflow:hidden;white-space:nowrap" title="${esc(name)}">${esc(fitText(name, 22))}</span>
-        ${index === 0 ? `<span style="flex:none;padding:1px 5px;border-radius:5px;background-color:var(--color-foreground);color:var(--color-background);font-size:8.5px;font-weight:650;line-height:1.45;white-space:nowrap">最新</span>` : ''}
-        ${pre ? `<span style="flex:none;padding:1px 5px;border-radius:5px;background-color:var(--color-warning-surface);color:var(--color-warning-surface-foreground);font-size:8.5px;font-weight:600;line-height:1.45;white-space:nowrap">预发布</span>` : ''}
+        ${latest ? `<span style="flex:none;padding:1px 6px;border-radius:5px;background-color:var(--color-foreground);color:var(--color-background);font-size:8.5px;font-weight:650;line-height:1.45;white-space:nowrap">最新</span>` : ''}
+        ${pre ? `<span style="flex:none;padding:1px 6px;border-radius:5px;background-color:var(--color-warning-surface);color:var(--color-warning-surface-foreground);border:1px solid color-mix(in srgb, var(--color-warning) 24%, transparent);font-size:8.5px;font-weight:600;line-height:1.45;white-space:nowrap">预发布</span>` : ''}
         <span style="flex:1;min-width:0"></span>
         <span style="flex:none;font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap" title="${esc(release && release.date ? release.date : '')}">${esc(date)}</span>
       </div>
-      <div style="font-size:10.5px;line-height:1.5;color:var(--color-foreground-subtle);overflow-wrap:break-word">${esc(subject)}</div>
+      <div style="font-size:10.5px;line-height:1.55;color:var(--color-foreground-subtle);overflow-wrap:break-word">${esc(subject)}</div>
       <div style="display:flex;align-items:center;gap:6px;min-width:0">
         ${target ? `<code style="${HASH_STYLE}">${esc(target)}</code>` : ''}
         <span style="font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap;overflow:hidden">${esc(tagger)}</span>
@@ -606,39 +656,25 @@ function releaseCard(release, index, now) {
 }
 
 function releaseRepo(repo, index, now) {
-  const separated = index > 0
-    ? 'padding-top:10px;border-top:1px solid var(--color-border)'
-    : 'padding-top:0';
-  if (!repo || repo.error) {
-    const label = fitText((repo && (repo.name || repo.input)) || '仓库', 24);
-    return `<section style="display:flex;flex-direction:column;gap:4px;min-width:0;${separated}">
-      <div style="display:flex;align-items:center;gap:6px;min-width:0">
-        <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12px;font-weight:650;color:var(--color-foreground)" title="${esc((repo && repo.input) || label)}">${esc(label)}</span>
-        <span style="flex:none;padding:1px 7px;border-radius:999px;font-size:9.5px;background-color:var(--color-destructive-surface);color:var(--color-destructive-surface-foreground)">不可用</span>
-      </div>
-      <div style="font-size:10.5px;line-height:1.45;color:var(--color-warning-surface-foreground);overflow-wrap:break-word">${esc(cleanText(repo && repo.error) || '不是 Git 仓库')}</div>
-    </section>`;
-  }
+  if (!repo || repo.error) return errorRepoSection(repo);
   const releases = Array.isArray(repo.releases) ? repo.releases : [];
   const total = Math.max(countOf(repo.releaseCount), releases.length);
   const shown = releases.slice(0, MAX_RELEASE_ITEMS);
   const remaining = Math.max(0, total - shown.length);
   const countLabel = total > 0 ? `${total} 个 Release` : '暂无 Release';
   const repoTitle = cleanText(repo.root || repo.name || repo.input || '');
-  const repoHeaderTitle = cleanText(repo.description) || repoTitle;
   const emptyText = repo.cloud
     ? '还没有 GitHub Release · 在 GitHub 创建 Release 后会显示在这里'
     : '还没有 Release 标签 · 在本地打 tag 后会显示在这里';
   const body = shown.length
-    ? `<div style="display:flex;flex-direction:column;gap:7px;margin-left:4px;margin-top:7px;padding-left:11px;border-left:1px solid var(--color-border);min-width:0">${shown.map((release, i) => releaseCard(release, i, now)).join('')}${remaining ? `<div style="font-size:9.5px;color:var(--color-foreground-subtlest);padding-left:2px">另有 ${remaining} 个版本</div>` : ''}</div>`
-    : `<div style="font-size:10.5px;line-height:1.5;color:var(--color-foreground-subtlest);margin-left:4px;margin-top:7px;padding-left:11px;border-left:1px solid var(--color-border)">${esc(emptyText)}</div>`;
+    ? `<div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;min-width:0">${shown.map((release, i) => releaseCard(release, i, now)).join('')}${remaining ? `<div style="font-size:9.5px;color:var(--color-foreground-subtlest);padding-left:2px">另有 ${remaining} 个版本</div>` : ''}</div>`
+    : `<div style="font-size:10.5px;line-height:1.55;color:var(--color-foreground-subtlest);margin-top:10px;padding:10px;border-radius:10px;background-color:var(--color-surface);border:1px dashed var(--color-border-hover)">${esc(emptyText)}</div>`;
   const countText = `${repo.cloud ? 'GitHub · ' : ''}${countLabel}`;
-  return `<section style="display:flex;flex-direction:column;gap:0;min-width:0;${separated}">
-    <div style="display:flex;align-items:center;gap:7px;min-width:0">
-      <span style="font-size:9px;color:var(--color-foreground-subtlest);flex:none;line-height:1">▾</span>
-      <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--color-foreground)" title="${esc(repoHeaderTitle)}">${esc(fitText(repo.name || repoTitle || '仓库', 24))}</span>
-      <span style="flex:none;font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap">${esc(countText)}</span>
-    </div>
+  const countStyle = repo.cloud
+    ? 'flex:none;padding:2px 8px;border-radius:999px;background-color:color-mix(in srgb, var(--color-link) 12%, transparent);color:var(--color-link);border:1px solid color-mix(in srgb, var(--color-link) 24%, transparent);font-size:9.5px;font-weight:600;line-height:1.4;white-space:nowrap'
+    : 'flex:none;padding:2px 8px;border-radius:999px;background-color:var(--color-surface);color:var(--color-foreground-subtle);border:1px solid var(--color-border);font-size:9.5px;font-weight:600;line-height:1.4;white-space:nowrap';
+  return `<section style="${PANEL_STYLE}">
+    ${repoHeaderHtml(repo, repo.name || repoTitle || '仓库', repoSubtitle(repo), `<span style="${countStyle}">${esc(countText)}</span>`)}
     ${body}
   </section>`;
 }
@@ -650,15 +686,20 @@ function renderResult(data, mode, now) {
   const renderRepo = mode === 'list' ? listRepo : mode === 'release' ? releaseRepo : treeRepo;
   const sections = repos.map((repo, index) => renderRepo(repo, index, now)).join('');
   const notes = [];
-  if (repos.length > 1) notes.push(`共 ${repos.length} 个仓库`);
+  const localCount = repos.filter((repo) => repo && !repo.cloud && !repo.error).length;
+  const cloudCount = repos.filter((repo) => repo && repo.cloud && !repo.error).length;
+  if (repos.length > 1) {
+    notes.push(`共 ${repos.length} 个仓库`);
+    if (localCount && cloudCount) notes.push(`本地 ${localCount} · GitHub ${cloudCount}`);
+  }
   const truncated = countOf(data && data.truncated);
   if (truncated) notes.push(`另有 ${truncated} 个未显示`);
   const note = notes.length
-    ? `<div style="font-size:9.5px;color:var(--color-foreground-subtlest);padding-top:2px">${esc(notes.join(' · '))}</div>`
+    ? `<div style="display:flex;align-items:center;justify-content:center;gap:5px;font-size:9.5px;color:var(--color-foreground-subtlest);padding-top:1px"><span style="width:4px;height:4px;border-radius:50%;background-color:var(--color-border-hover);flex:none"></span>${esc(notes.join(' · '))}</div>`
     : '';
-  return `<div style="display:flex;flex-direction:column;gap:10px;width:100%;min-width:0">
+  return `<div style="display:flex;flex-direction:column;gap:11px;width:100%;min-width:0">
     ${renderToolbar(mode)}
-    <div style="display:flex;flex-direction:column;gap:10px;width:100%;min-width:0">${sections}</div>
+    <div style="display:flex;flex-direction:column;gap:9px;width:100%;min-width:0">${sections}</div>
     ${note}
   </div>`;
 }
