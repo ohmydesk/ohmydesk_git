@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 from sidecar_rt import serve
@@ -335,7 +336,20 @@ def _read_releases(root: str):
             "subject": parts[5].strip(),
             "tagger": parts[6].strip(),
         })
+    releases.sort(key=_release_sort_key, reverse=True)
     return releases
+
+
+def _release_sort_key(release):
+    """按创建时间倒序，同一秒内按版本名倒序稳定打破平局（v1.0.0 在 v0.9.0 前）。"""
+    raw = str(release.get("date") or "").strip()
+    stamp = 0.0
+    if raw:
+        try:
+            stamp = datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            stamp = 0.0
+    return (stamp, str(release.get("name") or ""))
 
 
 def _read_commits(root: str, limit: int, local_names):

@@ -1,5 +1,5 @@
 /*
- * Git 管理（v0.5.0）：桌面卡片内查看本地与 GitHub 云端 Git 仓库的分支、状态、最近提交与发布版本。
+ * Git 管理（v0.5.1）：桌面卡片内查看本地与 GitHub 云端 Git 仓库的分支、状态、最近提交与发布版本。
  *
  * 支持三种可切换视图：
  *   - 树形（默认）：仓库 → 分支 → 提交的层级树，当前分支展开提交时间线；
@@ -16,7 +16,7 @@ export const manifest = {
   schema: 1,
   id: 'git-manager',
   name: 'Git 管理',
-  version: '0.5.0',
+  version: '0.5.1',
   author: 'Ohmydesk',
   description: '在桌面以可切换的树形/列表/Release 视图查看本地与 GitHub 云端 Git 仓库的分支、改动、提交与发布版本。',
   tags: ['开发与工具', 'Git'],

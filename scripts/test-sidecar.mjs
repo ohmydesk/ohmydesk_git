@@ -308,8 +308,10 @@ try {
   ok(a.branches.some((br) => br.name === 'feature/demo' && br.current === true), '分支列表标记当前分支');
   ok(a.branches.some((br) => br.name === 'main' && br.current === false && br.headShort), '分支列表包含其他分支与最近提交信息');
   ok(Array.isArray(a.releases) && a.releases.length === 3 && a.releaseCount === 3, '读取本地 Release 标签列表');
-  ok(a.releases[0].name === 'v1.0.0' && a.releases[0].type === 'tag' && a.releases[0].subject === '首个稳定版本' && a.releases[0].tagger === 'Ohmydesk Test', '解析附注标签的发布说明与发布者');
-  ok(Boolean(a.releases[0].targetShort) && Number.isFinite(Date.parse(a.releases[0].date)), 'Release 包含目标提交与日期');
+  const release100 = a.releases.find((r) => r.name === 'v1.0.0');
+  ok(a.releases[0].name === 'v1.0.0', '同一秒内的标签按版本名倒序稳定排序（最新附注标签在前）');
+  ok(Boolean(release100) && release100.type === 'tag' && release100.subject === '首个稳定版本' && release100.tagger === 'Ohmydesk Test', '解析附注标签的发布说明与发布者');
+  ok(Boolean(release100 && release100.targetShort) && Number.isFinite(Date.parse(release100.date)), 'Release 包含目标提交与日期');
   ok(a.releases.some((r) => r.name === 'v0.9.0' && r.type === 'commit' && r.subject === '初始提交：项目骨架'), '轻量标签回退到目标提交说明');
 
   const b = data.repos[1];

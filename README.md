@@ -5,7 +5,7 @@
 - 插件 ID：`git-manager`
 - 插件仓库：<https://github.com/ohmydesk/ohmydesk_git>
 - 发布账号：`ohmydesk`
-- 版本：`v0.5.0`
+- 版本：`v0.5.1`
 
 ## 功能
 
@@ -24,7 +24,7 @@
 
 ## 安装
 
-发布完成后可在 Ohmydesk「插件」页搜索 **Git 管理** 安装；也可以直接从仓库 `v0.5.0` tag 安装。
+发布完成后可在 Ohmydesk「插件」页搜索 **Git 管理** 安装；也可以直接从仓库 `v0.5.1` tag 安装。
 
 > 本插件带有 Python sidecar（声明 `risk: high`），安装时 Ohmydesk 会要求确认外部脚本权限。sidecar 以当前用户权限运行，请只从可信任来源安装。
 
@@ -92,7 +92,7 @@ npm run registry:entry   # 生成主仓库注册条目（repo 模式）
 本仓库使用 Ohmydesk 标准第三方插件流程发布：
 
 1. 推送到 `main` 并通过 CI（结构检查、安全扫描、契约测试、CodeQL）。
-2. 在 `ohmydesk` 账号下打稳定 tag（当前 `v0.5.0`）。
+2. 在 `ohmydesk` 账号下打稳定 tag（当前 `v0.5.1`）。
 3. GitHub Actions `Ohmydesk Plugin Trust` 通过 OIDC 请求签发，产物为 `plugin-attestation.json`。
 4. 信任 Worker 审核通过后进入插件目录，主仓库只同步一条外部仓库注册信息，不包含本插件源码。
 
