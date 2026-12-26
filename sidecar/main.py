@@ -302,6 +302,42 @@ def _read_branches(root: str):
     return branches
 
 
+def _read_releases(root: str):
+    rc, out, err = _run_git(
+        [
+            "for-each-ref",
+            "--sort=-creatordate",
+            "--format=%(refname:short)%00%(objecttype)%00%(objectname:short)%00%(*objectname:short)%00%(creatordate:iso-strict)%00%(subject)%00%(taggername)",
+            "refs/tags",
+        ],
+        cwd=root,
+    )
+    if rc != 0:
+        raise RuntimeError(_error_text(err))
+    releases = []
+    for raw_line in out.splitlines():
+        line = raw_line.rstrip("\r")
+        if not line:
+            continue
+        parts = line.split("\x00")
+        if len(parts) < 7:
+            continue
+        name = parts[0].strip()
+        if not name:
+            continue
+        tag_short = parts[2].strip()
+        releases.append({
+            "name": name,
+            "type": parts[1].strip() or "commit",
+            "tagShort": tag_short,
+            "targetShort": parts[3].strip() or tag_short,
+            "date": parts[4].strip(),
+            "subject": parts[5].strip(),
+            "tagger": parts[6].strip(),
+        })
+    return releases
+
+
 def _read_commits(root: str, limit: int, local_names):
     rc, out, err = _run_git(
         [
@@ -383,6 +419,9 @@ def _inspect_repo(path: str, limit: int):
             local_names.add(info["branch"])
         commits = []
         commit_error = None
+        releases = []
+        release_count = 0
+        release_error = None
         if not info["empty"]:
             try:
                 commits = _read_commits(root, limit, local_names)
@@ -390,6 +429,12 @@ def _inspect_repo(path: str, limit: int):
                 return {**base, "name": name, "root": root, "error": str(exc)}
             except RuntimeError as exc:
                 commit_error = str(exc)
+            try:
+                all_releases = _read_releases(root)
+                release_count = len(all_releases)
+                releases = all_releases[:20]
+            except RuntimeError as exc:
+                release_error = str(exc)
         result = {
             "input": raw_input,
             "name": name,
@@ -397,10 +442,14 @@ def _inspect_repo(path: str, limit: int):
             **info,
             "branches": branches,
             "commits": commits,
+            "releases": releases,
+            "releaseCount": release_count,
             "durationMs": round((time.perf_counter() - started) * 1000),
         }
         if commit_error:
             result["warning"] = f"最近提交读取失败：{commit_error}"
+        elif release_error:
+            result["warning"] = f"Release 标签读取失败：{release_error}"
         return result
     except GitNotFound as exc:
         return {**base, "name": name, "root": root, "error": str(exc)}

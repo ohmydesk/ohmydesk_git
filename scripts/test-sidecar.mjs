@@ -251,6 +251,9 @@ try {
   write(path.join(alpha, 'local.txt'), 'local\n');
   commitAll(alpha, '本地提交：领先测试');
   git(alpha, ['fetch', 'origin']);
+  git(alpha, ['tag', '-a', 'v1.0.0', '-m', '首个稳定版本']);
+  git(alpha, ['tag', 'v0.9.0', 'HEAD~2']);
+  git(alpha, ['tag', 'v0.8.0-rc.1', 'HEAD~2']);
 
   fs.appendFileSync(path.join(alpha, 'README.md'), 'changed\n', 'utf8');
   write(path.join(alpha, 'staged.txt'), 'staged\n');
@@ -304,10 +307,15 @@ try {
   ok(Array.isArray(a.branches) && a.branches.length === 2, '读取本地分支列表');
   ok(a.branches.some((br) => br.name === 'feature/demo' && br.current === true), '分支列表标记当前分支');
   ok(a.branches.some((br) => br.name === 'main' && br.current === false && br.headShort), '分支列表包含其他分支与最近提交信息');
+  ok(Array.isArray(a.releases) && a.releases.length === 3 && a.releaseCount === 3, '读取本地 Release 标签列表');
+  ok(a.releases[0].name === 'v1.0.0' && a.releases[0].type === 'tag' && a.releases[0].subject === '首个稳定版本' && a.releases[0].tagger === 'Ohmydesk Test', '解析附注标签的发布说明与发布者');
+  ok(Boolean(a.releases[0].targetShort) && Number.isFinite(Date.parse(a.releases[0].date)), 'Release 包含目标提交与日期');
+  ok(a.releases.some((r) => r.name === 'v0.9.0' && r.type === 'commit' && r.subject === '初始提交：项目骨架'), '轻量标签回退到目标提交说明');
 
   const b = data.repos[1];
   ok(b.name === 'beta' && b.branch === 'main' && b.empty === true && b.commits.length === 0, '空仓库显示分支且不报错');
   ok(b.status.untracked === 1, '空仓库也能统计未跟踪文件');
+  ok(Array.isArray(b.releases) && b.releases.length === 0 && b.releaseCount === 0, '空仓库返回空 Release 列表');
 
   const wsChildren = data.repos.slice(2, 4);
   ok(wsChildren[0].name === 'main' && wsChildren[1].name === 'second', '扫描工作区下一级仓库并把 main 排在前面');
@@ -346,7 +354,7 @@ try {
   ok(result.html.includes('本地提交：领先测试'), 'HTML 显示最近提交说明');
   ok(result.html.includes('&lt;Git&gt;') && !result.html.includes('显示 <Git>'), 'HTML 转义提交说明中的特殊字符');
   ok(result.html.includes('共 2 个仓库'), '多仓库时显示仓库数量');
-  ok(result.html.includes('data-plugin-action="view-tree"') && result.html.includes('data-plugin-action="view-list"'), '提供可点击的树形 / 列表切换控件');
+  ok(result.html.includes('data-plugin-action="view-tree"') && result.html.includes('data-plugin-action="view-list"') && result.html.includes('data-plugin-action="view-release"'), '提供可点击的树形 / 列表 / Release 切换控件');
   ok(result.html.includes('data-plugin-action="refresh"') && Array.isArray(result.actions) && result.actions.length === 0, '刷新动作内联在卡片工具栏中');
   ok(result.html.includes('当前') && result.html.includes('>main<'), '默认树形视图展示当前分支与本地其他分支');
   ok(result.html.includes('data-plugin-view="tree"'), '默认视图标记为 tree');
@@ -358,6 +366,12 @@ try {
   ok(listResult.html.includes('data-plugin-action="view-tree"') && listResult.html.includes('data-plugin-action="view-list"'), '列表视图保持切换控件可用');
   const persistedList = await plugin.run(makeCtx({ repos: `${alpha}\n${beta}`, limit: 2, scanChildren: false }, sidecarBridge, storage));
   ok(persistedList.html.includes('data-plugin-view="list"'), '刷新时读取已保存的列表视图模式');
+  const releaseResult = await plugin.run(makeCtx({ repos: alpha, scanChildren: false, __action: 'view-release' }, sidecarBridge, storage));
+  ok(prefs.viewMode === 'release', '点击 Release 切换后持久化视图模式');
+  ok(releaseResult.html.includes('data-plugin-view="release"') && releaseResult.html.includes('v1.0.0') && releaseResult.html.includes('首个稳定版本') && releaseResult.html.includes('最新'), 'Release 视图展示最新版本与发布说明');
+  ok(releaseResult.html.includes('v0.9.0') && releaseResult.html.includes('预发布') && releaseResult.html.includes('3 个 Release'), 'Release 视图展示历史版本、预发布标记与数量');
+  const persistedRelease = await plugin.run(makeCtx({ repos: alpha, scanChildren: false }, sidecarBridge, storage));
+  ok(persistedRelease.html.includes('data-plugin-view="release"'), '刷新时读取已保存的 Release 视图模式');
   const treeAgain = await plugin.run(makeCtx({ repos: `${alpha}\n${beta}`, limit: 2, scanChildren: false, __action: 'view-tree' }, sidecarBridge, storage));
   ok(prefs.viewMode === 'tree' && treeAgain.html.includes('data-plugin-view="tree"'), '点击树形切换后恢复树形视图并持久化');
 

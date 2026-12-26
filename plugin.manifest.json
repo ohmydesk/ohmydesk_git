@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "git-manager",
   "name": "Git 管理",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "Ohmydesk",
-  "description": "在桌面以可切换的树形/列表视图查看本机 Git 仓库的分支、工作区改动与最近提交。",
+  "description": "在桌面以可切换的树形/列表/Release 视图查看本机 Git 仓库的分支、工作区改动、最近提交与发布版本。",
   "tags": [
     "开发与工具",
     "Git"

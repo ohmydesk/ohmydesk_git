@@ -1,10 +1,11 @@
 /*
- * Git 管理（v0.2.0）：桌面卡片内查看本机 Git 仓库的分支、状态与最近提交。
+ * Git 管理（v0.3.0）：桌面卡片内查看本机 Git 仓库的分支、状态与最近提交。
  *
- * 支持两种可切换视图：
+ * 支持三种可切换视图：
  *   - 树形（默认）：仓库 → 分支 → 提交的层级树，当前分支展开提交时间线；
- *   - 列表：紧凑的仓库状态 + 最近提交列表。
- * 视图模式保存在插件 storage，点击卡片内「树形 / 列表」即可切换。
+ *   - 列表：紧凑的仓库状态 + 最近提交列表；
+ *   - Release：按本地 Git 标签展示发布版本（最新版本、预发布标记、日期与标签说明）。
+ * 视图模式保存在插件 storage，点击卡片内「树形 / 列表 / Release」即可切换。
  *
  * 插件运行在 Web Worker 中，只通过 ctx.sidecar.call 请求只读 Git 信息；
  * sidecar 的调用见 sidecar/main.py。
@@ -15,9 +16,9 @@ export const manifest = {
   schema: 1,
   id: 'git-manager',
   name: 'Git 管理',
-  version: '0.2.0',
+  version: '0.3.0',
   author: 'Ohmydesk',
-  description: '在桌面以可切换的树形/列表视图查看本机 Git 仓库的分支、工作区改动与最近提交。',
+  description: '在桌面以可切换的树形/列表/Release 视图查看本机 Git 仓库的分支、工作区改动、最近提交与发布版本。',
   tags: ['开发与工具', 'Git'],
   entry: './plugin.js',
   cors: [],
@@ -63,6 +64,7 @@ export const manifest = {
 const MAX_PATHS = 20;
 const MAX_SHOWN_REPOS = 8;
 const MAX_TREE_BRANCHES = 3;
+const MAX_RELEASE_ITEMS = 3;
 const HASH_STYLE = 'flex:none;padding:1px 4px;border-radius:4px;background-color:var(--color-surface);color:var(--color-foreground-subtlest);font-size:9px;line-height:1.4';
 
 function esc(value) {
@@ -264,6 +266,7 @@ function renderToolbar(mode) {
     <div style="display:inline-flex;align-items:center;gap:1px;padding:2px;border-radius:9px;background-color:var(--color-surface);border:1px solid var(--color-border);flex:none">
       ${tab('view-tree', '树形', mode === 'tree')}
       ${tab('view-list', '列表', mode === 'list')}
+      ${tab('view-release', 'Release', mode === 'release')}
     </div>
     <span role="button" data-plugin-action="refresh" title="刷新 Git 状态" style="display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border-radius:8px;font-size:10.5px;line-height:1.4;color:var(--color-foreground-subtle);background-color:var(--color-surface);border:1px solid var(--color-border);white-space:nowrap;flex:none">↻ 刷新</span>
   </div>`;
@@ -474,11 +477,75 @@ function listRepo(repo, index, now) {
   </section>`;
 }
 
+function isPrereleaseTag(name) {
+  return /(?:^|[-._])(?:alpha|beta|rc|pre|preview|dev|nightly|canary)(?:[.\-_]|\d|$)/i.test(cleanText(name));
+}
+
+function releaseCard(release, index, now) {
+  const name = cleanText(release && release.name) || '未命名标签';
+  const subject = fitText(cleanText(release && release.subject) || '暂无发布说明', 64);
+  const pre = isPrereleaseTag(name);
+  const date = relativeTime(release && release.date, now);
+  const target = shortText((release && (release.targetShort || release.tagShort)) || '???????', 9);
+  const tagger = fitText(cleanText(release && release.tagger) || 'Release', 18);
+  const accent = index === 0 ? 'var(--color-success)' : 'var(--color-border-hover)';
+  return `<div style="display:flex;gap:8px;min-width:0;padding:9px 10px 9px 9px;border-radius:10px;background-color:var(--color-surface);border:1px solid var(--color-border)">
+    <span style="width:3px;border-radius:999px;background-color:${accent};flex:none;align-self:stretch"></span>
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+      <div style="display:flex;align-items:center;gap:6px;min-width:0">
+        <span style="font-size:12.5px;font-weight:700;line-height:1.35;color:var(--color-foreground);overflow:hidden;white-space:nowrap" title="${esc(name)}">${esc(fitText(name, 22))}</span>
+        ${index === 0 ? `<span style="flex:none;padding:1px 5px;border-radius:5px;background-color:var(--color-foreground);color:var(--color-background);font-size:8.5px;font-weight:650;line-height:1.45;white-space:nowrap">最新</span>` : ''}
+        ${pre ? `<span style="flex:none;padding:1px 5px;border-radius:5px;background-color:var(--color-warning-surface);color:var(--color-warning-surface-foreground);font-size:8.5px;font-weight:600;line-height:1.45;white-space:nowrap">预发布</span>` : ''}
+        <span style="flex:1;min-width:0"></span>
+        <span style="flex:none;font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap" title="${esc(release && release.date ? release.date : '')}">${esc(date)}</span>
+      </div>
+      <div style="font-size:10.5px;line-height:1.5;color:var(--color-foreground-subtle);overflow-wrap:break-word">${esc(subject)}</div>
+      <div style="display:flex;align-items:center;gap:6px;min-width:0">
+        <code style="${HASH_STYLE}">${esc(target)}</code>
+        <span style="font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap;overflow:hidden">${esc(tagger)}</span>
+      </div>
+    </div>
+  </div>`;
+}
+
+function releaseRepo(repo, index, now) {
+  const separated = index > 0
+    ? 'padding-top:10px;border-top:1px solid var(--color-border)'
+    : 'padding-top:0';
+  if (!repo || repo.error) {
+    const label = fitText((repo && (repo.name || repo.input)) || '仓库', 24);
+    return `<section style="display:flex;flex-direction:column;gap:4px;min-width:0;${separated}">
+      <div style="display:flex;align-items:center;gap:6px;min-width:0">
+        <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12px;font-weight:650;color:var(--color-foreground)" title="${esc((repo && repo.input) || label)}">${esc(label)}</span>
+        <span style="flex:none;padding:1px 7px;border-radius:999px;font-size:9.5px;background-color:var(--color-destructive-surface);color:var(--color-destructive-surface-foreground)">不可用</span>
+      </div>
+      <div style="font-size:10.5px;line-height:1.45;color:var(--color-warning-surface-foreground);overflow-wrap:break-word">${esc(cleanText(repo && repo.error) || '不是 Git 仓库')}</div>
+    </section>`;
+  }
+  const releases = Array.isArray(repo.releases) ? repo.releases : [];
+  const total = Math.max(countOf(repo.releaseCount), releases.length);
+  const shown = releases.slice(0, MAX_RELEASE_ITEMS);
+  const remaining = Math.max(0, total - shown.length);
+  const countLabel = total > 0 ? `${total} 个 Release` : '暂无 Release';
+  const repoTitle = cleanText(repo.root || repo.name || repo.input || '');
+  const body = shown.length
+    ? `<div style="display:flex;flex-direction:column;gap:7px;margin-left:4px;margin-top:7px;padding-left:11px;border-left:1px solid var(--color-border);min-width:0">${shown.map((release, i) => releaseCard(release, i, now)).join('')}${remaining ? `<div style="font-size:9.5px;color:var(--color-foreground-subtlest);padding-left:2px">另有 ${remaining} 个版本</div>` : ''}</div>`
+    : `<div style="font-size:10.5px;line-height:1.5;color:var(--color-foreground-subtlest);margin-left:4px;margin-top:7px;padding-left:11px;border-left:1px solid var(--color-border)">还没有 Release 标签 · 在本地打 tag 后会显示在这里</div>`;
+  return `<section style="display:flex;flex-direction:column;gap:0;min-width:0;${separated}">
+    <div style="display:flex;align-items:center;gap:7px;min-width:0">
+      <span style="font-size:9px;color:var(--color-foreground-subtlest);flex:none;line-height:1">▾</span>
+      <span style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--color-foreground)" title="${esc(repoTitle)}">${esc(fitText(repo.name || repoTitle || '仓库', 24))}</span>
+      <span style="flex:none;font-size:9.5px;color:var(--color-foreground-subtlest);white-space:nowrap">${esc(countLabel)}</span>
+    </div>
+    ${body}
+  </section>`;
+}
+
 function renderResult(data, mode, now) {
   if (data && data.error) return errorHtml(mode, data.error);
   const repos = (Array.isArray(data && data.repos) ? data.repos : []).slice(0, MAX_SHOWN_REPOS);
   if (!repos.length) return errorHtml(mode, '没有得到任何仓库信息，请检查插件设置里的路径。');
-  const renderRepo = mode === 'list' ? listRepo : treeRepo;
+  const renderRepo = mode === 'list' ? listRepo : mode === 'release' ? releaseRepo : treeRepo;
   const sections = repos.map((repo, index) => renderRepo(repo, index, now)).join('');
   const notes = [];
   if (repos.length > 1) notes.push(`共 ${repos.length} 个仓库`);
@@ -499,11 +566,11 @@ async function resolveMode(ctx, action) {
   if (ctx.storage && typeof ctx.storage.get === 'function') {
     try {
       const saved = await ctx.storage.get('viewMode', 'tree');
-      if (saved === 'tree' || saved === 'list') mode = saved;
+      if (saved === 'tree' || saved === 'list' || saved === 'release') mode = saved;
     } catch (_) { /* 旧宿主或未授权时回退到默认树形 */ }
   }
-  if (action === 'view-tree' || action === 'view-list') {
-    mode = action === 'view-list' ? 'list' : 'tree';
+  if (action === 'view-tree' || action === 'view-list' || action === 'view-release') {
+    mode = action === 'view-list' ? 'list' : action === 'view-release' ? 'release' : 'tree';
     if (ctx.storage && typeof ctx.storage.set === 'function') {
       try { await ctx.storage.set('viewMode', mode); } catch (_) { /* 忽略存储失败，本次仍切换 */ }
     }
