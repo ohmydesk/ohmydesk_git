@@ -1,9 +1,9 @@
 {
   "name": "ohmydesk-plugin-git-manager",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
-  "description": "Ohmydesk Git 管理插件：在桌面查看本机 Git 仓库的分支、状态与最近提交",
+  "description": "Ohmydesk Git 管理插件：桌面树形/列表视图查看本机 Git 仓库的分支、状态与最近提交",
   "scripts": {
     "check": "node scripts/check.mjs",
     "security:scan": "node scripts/security-scan.mjs",

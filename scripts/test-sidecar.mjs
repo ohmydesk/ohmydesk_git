@@ -300,6 +300,10 @@ try {
   ok(a.commits[1].author === 'Alice', '保留提交作者');
   ok(Boolean(a.commits[0].shortHash) && Boolean(a.commits[0].hash), '返回短 hash 与完整 hash');
   ok(Number.isFinite(Date.parse(a.commits[0].date)), '提交日期为可解析的 ISO 时间');
+  ok(Array.isArray(a.commits[0].refs) && a.commits[0].refs.some((r) => r.type === 'head' && r.name === 'feature/demo'), '最近提交带有 HEAD 装饰引用');
+  ok(Array.isArray(a.branches) && a.branches.length === 2, '读取本地分支列表');
+  ok(a.branches.some((br) => br.name === 'feature/demo' && br.current === true), '分支列表标记当前分支');
+  ok(a.branches.some((br) => br.name === 'main' && br.current === false && br.headShort), '分支列表包含其他分支与最近提交信息');
 
   const b = data.repos[1];
   ok(b.name === 'beta' && b.branch === 'main' && b.empty === true && b.commits.length === 0, '空仓库显示分支且不报错');
@@ -322,27 +326,46 @@ try {
   // ---- plugin.js 与真实 sidecar 联动 ----
   const pluginModule = await import(`${pathToFileURL(path.join(projectRoot, 'plugin.js')).href}?test=${Date.now()}`);
   const plugin = pluginModule.default;
-  const makeCtx = (options, sidecar) => ({
+  const makeCtx = (options, sidecar, storage) => ({
     options,
     env: { worker: true, timezone: 'Asia/Shanghai', language: 'zh-CN' },
     sidecar,
+    ...(storage ? { storage } : {}),
   });
   const sidecarBridge = { call: (method, params) => client.request(method, params) };
-  const result = await plugin.run(makeCtx({ repos: `${alpha}\n${beta}`, limit: 2, scanChildren: false }, sidecarBridge));
+  const prefs = {};
+  const storage = {
+    get: async (key, fallback) => (key in prefs ? prefs[key] : fallback),
+    set: async (key, value) => { prefs[key] = value; },
+  };
+  const result = await plugin.run(makeCtx({ repos: `${alpha}\n${beta}`, limit: 2, scanChildren: false }, sidecarBridge, storage));
   ok(result.view === 'html', 'plugin.run 返回 html 视图');
   ok(result.html.includes('feature/demo'), 'HTML 显示当前分支');
-  ok(result.html.includes('↑1') && result.html.includes('↓1'), 'HTML 显示领先 / 落后');
+  ok(result.html.includes('领先 1') && result.html.includes('落后 1'), 'HTML 显示领先 / 落后');
   ok(result.html.includes('暂存') && result.html.includes('修改') && result.html.includes('未跟踪'), 'HTML 显示工作区状态');
   ok(result.html.includes('本地提交：领先测试'), 'HTML 显示最近提交说明');
   ok(result.html.includes('&lt;Git&gt;') && !result.html.includes('显示 <Git>'), 'HTML 转义提交说明中的特殊字符');
   ok(result.html.includes('共 2 个仓库'), '多仓库时显示仓库数量');
-  ok(Array.isArray(result.actions) && result.actions.some((x) => x.key === 'refresh'), '返回刷新动作');
+  ok(result.html.includes('data-plugin-action="view-tree"') && result.html.includes('data-plugin-action="view-list"'), '提供可点击的树形 / 列表切换控件');
+  ok(result.html.includes('data-plugin-action="refresh"') && Array.isArray(result.actions) && result.actions.length === 0, '刷新动作内联在卡片工具栏中');
+  ok(result.html.includes('当前') && result.html.includes('>main<'), '默认树形视图展示当前分支与本地其他分支');
+  ok(result.html.includes('data-plugin-view="tree"'), '默认视图标记为 tree');
+  ok(prefs.viewMode === undefined, '首次渲染不写入存储');
 
-  const empty = await plugin.run(makeCtx({ repos: '', scanChildren: true }, sidecarBridge));
+  const listResult = await plugin.run(makeCtx({ repos: `${alpha}\n${beta}`, limit: 2, scanChildren: false, __action: 'view-list' }, sidecarBridge, storage));
+  ok(prefs.viewMode === 'list', '点击列表切换后持久化视图模式');
+  ok(listResult.html !== result.html && listResult.html.includes('data-plugin-view="list"') && listResult.html.includes('分支'), '列表视图使用紧凑列表布局');
+  ok(listResult.html.includes('data-plugin-action="view-tree"') && listResult.html.includes('data-plugin-action="view-list"'), '列表视图保持切换控件可用');
+  const persistedList = await plugin.run(makeCtx({ repos: `${alpha}\n${beta}`, limit: 2, scanChildren: false }, sidecarBridge, storage));
+  ok(persistedList.html.includes('data-plugin-view="list"'), '刷新时读取已保存的列表视图模式');
+  const treeAgain = await plugin.run(makeCtx({ repos: `${alpha}\n${beta}`, limit: 2, scanChildren: false, __action: 'view-tree' }, sidecarBridge, storage));
+  ok(prefs.viewMode === 'tree' && treeAgain.html.includes('data-plugin-view="tree"'), '点击树形切换后恢复树形视图并持久化');
+
+  const empty = await plugin.run(makeCtx({ repos: '', scanChildren: true }, sidecarBridge, storage));
   ok(empty.view === 'html' && empty.html.includes('还没有配置 Git 仓库'), '未配置仓库时显示空状态引导');
   const noSidecar = await plugin.run(makeCtx({ repos: alpha, scanChildren: false }, undefined));
   ok(noSidecar.view === 'text' && noSidecar.text.includes('sidecar'), '宿主没有 sidecar 时给出明确错误');
-  const errorResult = await plugin.run(makeCtx({ repos: notRepo, scanChildren: false }, sidecarBridge));
+  const errorResult = await plugin.run(makeCtx({ repos: notRepo, scanChildren: false }, sidecarBridge, storage));
   ok(errorResult.view === 'html' && errorResult.html.includes('不是 Git 仓库'), '无效仓库路径在卡片内显示错误');
 
   console.log(`✓ sidecar + plugin 端到端测试通过（${checks.length} 项）`);

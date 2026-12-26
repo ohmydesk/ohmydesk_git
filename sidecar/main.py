@@ -246,14 +246,70 @@ def _parse_status(output: str):
     }
 
 
-def _read_commits(root: str, limit: int):
+def _parse_refs(text: str, local_names):
+    refs = []
+    seen = set()
+    for item in str(text or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if item.startswith("HEAD -> "):
+            ref = {"type": "head", "name": item[8:].strip()}
+        elif item == "HEAD":
+            ref = {"type": "head", "name": "HEAD"}
+        elif item.startswith("tag: "):
+            ref = {"type": "tag", "name": item[5:].strip()}
+        elif " -> " in item:
+            target = item.split(" -> ", 1)[1].strip()
+            ref = {"type": "local" if target in local_names else "remote", "name": target}
+        else:
+            ref = {"type": "local" if item in local_names else "remote", "name": item}
+        key = (ref["type"], ref["name"])
+        if ref["name"] and key not in seen:
+            seen.add(key)
+            refs.append(ref)
+    return refs[:4]
+
+
+def _read_branches(root: str):
+    rc, out, err = _run_git(
+        [
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(HEAD)%00%(refname:short)%00%(objectname:short)%00%(upstream:short)%00%(subject)%00%(authordate:iso-strict)",
+            "refs/heads",
+        ],
+        cwd=root,
+    )
+    if rc != 0:
+        return []
+    branches = []
+    for raw_line in out.splitlines():
+        line = raw_line.rstrip("\r")
+        if not line:
+            continue
+        parts = line.split("\x00")
+        if len(parts) < 6:
+            continue
+        branches.append({
+            "name": parts[1].strip(),
+            "current": parts[0].strip() == "*",
+            "headShort": parts[2].strip(),
+            "upstream": parts[3].strip() or None,
+            "subject": parts[4].strip(),
+            "date": parts[5].strip(),
+        })
+    return branches
+
+
+def _read_commits(root: str, limit: int, local_names):
     rc, out, err = _run_git(
         [
             "log",
             f"-n{limit}",
             "--encoding=UTF-8",
             "--date=iso-strict",
-            "--pretty=format:%h%x1f%H%x1f%s%x1f%an%x1f%aI",
+            "--pretty=format:%h%x1f%H%x1f%s%x1f%an%x1f%aI%x1f%D",
         ],
         cwd=root,
     )
@@ -276,6 +332,7 @@ def _read_commits(root: str, limit: int):
             "subject": parts[2].strip(),
             "author": parts[3].strip(),
             "date": parts[4].strip(),
+            "refs": _parse_refs(parts[5] if len(parts) > 5 else "", local_names),
         })
         if len(commits) >= limit:
             break
@@ -309,11 +366,26 @@ def _inspect_repo(path: str, limit: int):
         if rc != 0:
             return {**base, "name": name, "root": root, "error": _error_text(err)}
         info = _parse_status(out)
+        branches = _read_branches(root)
+        for branch in branches:
+            branch["current"] = bool(branch["name"] == info["branch"] and not info["detached"])
+        if not branches and info["branch"]:
+            branches = [{
+                "name": info["branch"],
+                "current": not info["detached"],
+                "headShort": info["headShort"],
+                "upstream": info["upstream"],
+                "subject": "",
+                "date": "",
+            }]
+        local_names = {branch["name"] for branch in branches if branch.get("name")}
+        if info["branch"]:
+            local_names.add(info["branch"])
         commits = []
         commit_error = None
         if not info["empty"]:
             try:
-                commits = _read_commits(root, limit)
+                commits = _read_commits(root, limit, local_names)
             except GitNotFound as exc:
                 return {**base, "name": name, "root": root, "error": str(exc)}
             except RuntimeError as exc:
@@ -323,6 +395,7 @@ def _inspect_repo(path: str, limit: int):
             "name": name,
             "root": root,
             **info,
+            "branches": branches,
             "commits": commits,
             "durationMs": round((time.perf_counter() - started) * 1000),
         }

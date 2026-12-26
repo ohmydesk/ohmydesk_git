@@ -2,16 +2,18 @@
   "schema": 1,
   "id": "git-manager",
   "name": "Git 管理",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "Ohmydesk",
-  "description": "在桌面查看本机 Git 仓库的当前分支、工作区改动和最近提交，支持多仓库与工作区自动发现。",
+  "description": "在桌面以可切换的树形/列表视图查看本机 Git 仓库的分支、工作区改动与最近提交。",
   "tags": [
     "开发与工具",
     "Git"
   ],
   "entry": "./plugin.js",
   "cors": [],
-  "apis": [],
+  "apis": [
+    "storage"
+  ],
   "nativeHost": [],
   "sidecar": {
     "entry": "sidecar/main.py",
