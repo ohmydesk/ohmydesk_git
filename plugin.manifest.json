@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "id": "git-manager",
+  "name": "Git 管理",
+  "version": "0.1.0",
+  "author": "Ohmydesk",
+  "description": "在桌面查看本机 Git 仓库的当前分支、工作区改动和最近提交，支持多仓库与工作区自动发现。",
+  "tags": [
+    "开发与工具",
+    "Git"
+  ],
+  "entry": "./plugin.js",
+  "cors": [],
+  "apis": [],
+  "nativeHost": [],
+  "sidecar": {
+    "entry": "sidecar/main.py",
+    "timeoutMs": 15000
+  },
+  "settings": [
+    {
+      "key": "repos",
+      "label": "Git 仓库路径",
+      "type": "textarea",
+      "default": "",
+      "hint": "每行一个本机路径，例如 C:\\Ohmydesk\\main；以 # 开头的行会忽略"
+    },
+    {
+      "key": "scanChildren",
+      "label": "扫描下一级仓库",
+      "type": "switch",
+      "default": true,
+      "hint": "路径本身不是 Git 仓库时，自动扫描它的下一级子文件夹（最多 8 个仓库）"
+    },
+    {
+      "key": "limit",
+      "label": "最近提交条数",
+      "type": "number",
+      "default": 5,
+      "min": 1,
+      "max": 12
+    },
+    {
+      "key": "refresh",
+      "label": "自动刷新间隔（秒）",
+      "type": "number",
+      "default": 60,
+      "min": 5,
+      "max": 3600,
+      "hint": "每次刷新都在本机读取 git status 与 git log"
+    }
+  ],
+  "risk": "high"
+}
